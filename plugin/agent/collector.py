@@ -154,6 +154,7 @@ class MetricsCollector:
         init_db(self.db_path)
         self.prev_user_stats: Dict[str, Dict[str, Any]] = {}
         self.prev_sys_cpu: Optional[Tuple[int, int]] = None
+        self.prev_golden_cpu: Optional[Tuple[int, float]] = None
         self.prev_time = time.monotonic()
         self.prev_epoch = int(time.time())
         self.host_cpu_count = os.cpu_count() or 4
@@ -417,6 +418,7 @@ class MetricsCollector:
             if source != chosen:
                 populated = parse_key_value_file(os.path.join(source, 'cgroup.events')).get('populated', 0)
                 stats['isolation_drift'] |= int(populated) > 0
+        stats['sample_mono'] = time.monotonic()
         return chosen, stats
 
     def read_system_cpu(self) -> Tuple[int, int]:
@@ -756,9 +758,14 @@ class MetricsCollector:
             write_iops_sec = 0.0
 
             if prev:
+                # Prefer per-user cgroup read monotonic timestamps so snapshot/scan latency earlier in the loop
+                # does not skew later accounts' delta windows above their real cgroup quota.
+                prev_mono = prev.get('sample_mono')
+                curr_mono = curr.get('sample_mono')
+                user_elapsed = (curr_mono - prev_mono) if (prev_mono is not None and curr_mono is not None and (curr_mono - prev_mono) > 0.1) else elapsed
                 # CPU delta
                 delta_usec = max(0, curr['cpu_usage_usec'] - prev['cpu_usage_usec'])
-                cpu_percent = round((delta_usec / (elapsed * 1_000_000)) * 100, 2)
+                cpu_percent = round((delta_usec / (user_elapsed * 1_000_000)) * 100, 2)
                 # Allowance percent
                 assigned_quota = limits['cpuquota']
                 if assigned_quota > 0:
@@ -779,10 +786,10 @@ class MetricsCollector:
                 delta_wbytes = max(0, curr['io']['wbytes'] - prev['io']['wbytes'])
                 delta_rios = max(0, curr['io']['rios'] - prev['io']['rios'])
                 delta_wios = max(0, curr['io']['wios'] - prev['io']['wios'])
-                read_bytes_sec = round(delta_rbytes / elapsed, 2)
-                write_bytes_sec = round(delta_wbytes / elapsed, 2)
-                read_iops_sec = round(delta_rios / elapsed, 2)
-                write_iops_sec = round(delta_wios / elapsed, 2)
+                read_bytes_sec = round(delta_rbytes / user_elapsed, 2)
+                write_bytes_sec = round(delta_wbytes / user_elapsed, 2)
+                read_iops_sec = round(delta_rios / user_elapsed, 2)
+                write_iops_sec = round(delta_wios / user_elapsed, 2)
 
             self.prev_user_stats[uname] = curr
 
@@ -886,6 +893,22 @@ class MetricsCollector:
 
         # Golden slice usage
         golden_mem = parse_int_file('/sys/fs/cgroup/golden.slice/memory.current')
+        golden_cpu_percent = 0.0
+        golden_cpu_stat = parse_key_value_file('/sys/fs/cgroup/golden.slice/cpu.stat')
+        if 'usage_usec' in golden_cpu_stat:
+            try:
+                curr_golden_usec = int(golden_cpu_stat['usage_usec'])
+                golden_mono = time.monotonic()
+                prev_golden = getattr(self, 'prev_golden_cpu', None)
+                if prev_golden is not None:
+                    p_usec, p_mono = prev_golden
+                    g_elapsed = golden_mono - p_mono
+                    if g_elapsed > 0.1:
+                        d_usec = max(0, curr_golden_usec - p_usec)
+                        golden_cpu_percent = round((d_usec / (g_elapsed * 1_000_000)) * 100, 2)
+                self.prev_golden_cpu = (curr_golden_usec, golden_mono)
+            except (ValueError, TypeError):
+                pass
 
         load1, load5, load15 = 0.0, 0.0, 0.0
         try:
@@ -916,7 +939,7 @@ class MetricsCollector:
                     timestamp, cpu_percent, mem_used_bytes, mem_available_bytes, swap_used_bytes,
                     golden_slice_cpu_percent, golden_slice_mem_bytes, load1, load5, load15
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (now_epoch, sys_cpu_percent, used_mem, avail_mem, used_swap, 0.0, golden_mem, load1, load5, load15))
+            """, (now_epoch, sys_cpu_percent, used_mem, avail_mem, used_swap, golden_cpu_percent, golden_mem, load1, load5, load15))
             conn.commit()
         finally:
             conn.close()

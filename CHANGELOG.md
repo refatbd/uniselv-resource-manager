@@ -1,3 +1,15 @@
+## 1.6.1 — 2026-12-03
+
+- **Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`core/webuzo-isolation.py`, `plugin/core/webuzo-isolation.py`)**:
+  - **Root Cause Fixed (`runtime_regrant_error: ValueError`)**: When `accountRuntimeCaps` enabled an `accountCeiling` above Webuzo's global `nativeMaxChildren` (e.g., `grameensh` with `nativeMaxChildren=8, accountCeiling=15` or `uniselvin` with `accountCeiling=21`), `elastic_regrant_plan()` rejected `runtimeMaxChildren > nativeMaxChildren` with `ValueError('Invalid elastic worker lease')`, freezing the proxy dispatch limit at the previous grant (e.g. `9`) and preventing both scaling up under load and shrinking cleanly on idle/RAM changes.
+  - **Account-Aware Validation & Fair-Share Bounds**: Updated `elastic_regrant_plan()` to validate `runtimeMaxChildren` against `max(nativeMaxChildren, runtime_ceiling(...), stored_accountCeiling)` (within `1..128`), updated `fair_demand_ceiling()` to honor peer `demand` and `waiting` claims up to each lease's effective `accountCeiling`, and updated `admit()` so elastic regrant tickets and `proxy_limits()` honor `runtime_ceiling` rather than clamping at `nativeMaxChildren`.
+- **Golden Slice Aggregate CPU & Per-Account Monotonic Telemetry Precision (`agent/collector.py`, `plugin/agent/collector.py`)**:
+  - **Real `golden.slice` Aggregate CPU Tracking**: Replaced the hardcoded `0.0` placeholder in `system_metrics.golden_slice_cpu_percent` with live delta accounting from `/sys/fs/cgroup/golden.slice/cpu.stat` (`usage_usec`).
+  - **Loop-Skew Jitter Elimination**: Captured per-account `sample_mono = time.monotonic()` inside `read_user_cgroup()` and computed each user's CPU% and I/O throughput over its exact `user_elapsed` window so diagnostic snapshots or process scans earlier in a collection cycle never artificially inflate subsequent users' CPU readings above their cgroup quota.
+- **Documentation, Metadata & Regression Test Coverage**:
+  - Added `test_elastic_lease_and_collector.py` covering elastic scale-up above `nativeMaxChildren`, account RAM-downgrade shrinking, peer `accountCeiling` fair-share accounting, elastic ticket `admit()` regranting, and `golden.slice` + per-user `sample_mono` telemetry precision (all 72 unit tests passing).
+  - Updated `plugin/info.json`, `plugin/uniselv-resman.php`, `plugin/views/admin_help.php`, `plugin/views/enduser_help.php`, `README.md`, and `CHANGELOG.md` for `v1.6.1`.
+
 ## 1.6.0 — 2026-11-26
 
 - **Autonomous Redis ACL Backup, Upgrade Recovery & Self-Healing (`platform_manager.py`, `agent_daemon.py`)**:

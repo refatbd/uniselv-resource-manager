@@ -533,23 +533,26 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
     """
     if demand<1:return ceiling
     own=leases[unit];rss=p['workerRssMiB'];claims={};idle_cost=0;now=time.monotonic()
+    def lease_upper(row):
+        native=int(row['nativeMaxChildren']);acct=row.get('accountCeiling')
+        return max(native,acct) if type(acct) is int and 1<=acct<=128 else native
     def fallback():
         return min(ceiling,contention_ceiling(ceiling,int(own['costMiB'])-int(own['runtimeMaxChildren'])*rss-48-p['opcacheMiB'],p,len(set(leases)|peers))) if peer_budget_pressure(leases,peers,p) else ceiling
     for name,row in leases.items():
-        current=int(row['runtimeMaxChildren']);overhead=int(row['costMiB'])-current*rss
+        current=int(row['runtimeMaxChildren']);overhead=int(row['costMiB'])-current*rss;row_upper=lease_upper(row)
         if name==unit:claims[name]={'wanted':min(ceiling,demand),'overhead':overhead};continue
         wanted=None
         try:
             record=json.loads((RUN/'demand'/name).read_text())
             if (record.get('uid')==row['uid'] and type(record.get('expires')) in (int,float)
                     and now<record['expires']<float('inf') and type(record.get('wanted')) is int
-                    and type(record.get('ceiling')) is int and 1<=record['wanted']<=record['ceiling']<=int(row['nativeMaxChildren'])):
+                    and type(record.get('ceiling')) is int and 1<=record['wanted']<=record['ceiling']<=row_upper):
                 wanted=record['wanted']
         except (OSError,ValueError,TypeError,KeyError):pass
         if wanted is None and name in peers:
             try:
                 ticket=json.loads((RUN/'waiting'/name).read_text());cap=ticket['ceiling']
-                if ticket.get('uid')!=row['uid'] or type(cap) is not int or not 1<=cap<=int(row['nativeMaxChildren']):return fallback()
+                if ticket.get('uid')!=row['uid'] or type(cap) is not int or not 1<=cap<=row_upper:return fallback()
                 wanted=cap
             except (OSError,ValueError,TypeError,KeyError):return fallback()
         if wanted is None:idle_cost+=int(row['costMiB'])
@@ -732,8 +735,11 @@ def elastic_regrant_plan(unit,limits,demand):
         own=json.loads(lease.read_text());uid=pwd.getpwnam(match[2]).pw_uid
         if own.get('uid')!=uid:raise ValueError('Elastic runtime UID changed')
         native=int(own['nativeMaxChildren']);current=int(own['runtimeMaxChildren']);old_cost=int(own['costMiB'])
-        if not 1<=current<=native<=128:raise ValueError('Invalid elastic worker lease')
+        if not 1<=native<=128:raise ValueError('Invalid elastic worker lease')
         ceiling=runtime_ceiling(uid,native,p,limits['queue'],limits['timeout'])
+        stored_ceiling=own.get('accountCeiling',native)
+        if type(stored_ceiling) is not int or not 1<=stored_ceiling<=128:raise ValueError('Invalid elastic worker lease')
+        if not 1<=current<=max(native,ceiling,stored_ceiling)<=128:raise ValueError('Invalid elastic worker lease')
         publish_runtime_demand(unit,uid,ceiling,demand,p['workerRssMiB']+48+p['opcacheMiB']+limits['memoryMiB'])
         peers=waiting_units(unit)
         leases={path.name:json.loads(path.read_text()) for path in (RUN/'slots').glob('*.service')}
@@ -909,13 +915,14 @@ def admit(unit,children):
     deadline=time.monotonic()+3
     waiting=RUN/'waiting';waiting.mkdir(mode=0o700,exist_ok=True);ticket=waiting/unit
     grant_ceiling=children
+    regrant_cap=None
     regrant=False
     try:
         prior=json.loads(ticket.read_text()) if ticket.exists() else {}
         if (prior.get('mode')=='elastic' and prior.get('uid')==actual_uid
                 and type(prior.get('expires')) in (int,float) and time.monotonic()<prior['expires']<float('inf')
-                and type(prior.get('ceiling')) is int and 1<=prior['ceiling']<=children):
-            grant_ceiling=prior['ceiling']
+                and type(prior.get('ceiling')) is int and 1<=prior['ceiling']<=128):
+            regrant_cap=prior['ceiling']
             regrant=True
 
         while True:
@@ -932,8 +939,9 @@ def admit(unit,children):
                 except (ValueError,OSError):
                     print(json.dumps({'event':'php_admission','at':time.time(),'unit':unit,'reason':'account_limits'}),file=sys.stderr,flush=True)
                     raise
-                # Reserve the native relay upper bound even if a plan changed since unit generation.
-                relay=proxy_limits(children,backlog,timeout)
+                grant_ceiling=min(ceiling,regrant_cap) if regrant else ceiling
+                # Reserve the account relay upper bound even if a plan changed since unit generation.
+                relay=proxy_limits(ceiling,backlog,timeout)
                 lease_paths=list(slots.iterdir());leases=[json.loads(x.read_text()) for x in lease_paths]
                 reserved=sum(x['costMiB'] for x in leases)
                 dynamic=p.get('accountRuntimeCaps',False)

@@ -1,4 +1,6 @@
-Current runtime release: **1.6.0**. Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, and OpenSwoole/RoadRunner, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
+Current runtime release: **1.6.1**. Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, and OpenSwoole/RoadRunner, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
+
+> Previous release **1.6.0**, 2026-11-26. Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing & Transient Scope Leak Elimination.
 
 > Previous release **1.5.3**, 2026-11-22. Autonomous Webuzo Default PHP OS Symlink Governance & Zero-Drift CLI Alignment.
 > Previous release **1.5.2**, 2026-11-20. Autonomous Environment Healing, Strict INI Permission Defense & Duplicate Extension Sanitization.
@@ -132,7 +134,7 @@ uniselv-resource-manager/
 │   ├── platform_manager.py         # Managed Laravel, Redis ACL & Chrome lifecycle manager
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.6.0`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.6.1`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -149,7 +151,7 @@ uniselv-resource-manager/
 │   │   └── app.js                  # Frontend controllers & SVG chart renderers
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.6.0.zip        # Release archive for v1.6.0
+├── uniselv-resman-1.6.1.zip        # Release archive for v1.6.1
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design
