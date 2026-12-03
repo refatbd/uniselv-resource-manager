@@ -1126,6 +1126,9 @@ const UniselvResMan = {
             setVal('setting-thresh-cpu', s.alert_threshold_cpu || 75);
             setVal('setting-thresh-mem', s.alert_threshold_mem || 80);
             setVal('setting-thresh-tasks', s.alert_threshold_tasks || 80);
+            setCheck('setting-queue-load-note-enabled', s.queue_load_note_enabled);
+            setVal('setting-queue-load-min-load1', typeof s.queue_load_min_load1 !== 'undefined' ? s.queue_load_min_load1 : 4.0);
+            setVal('setting-queue-load-max-cpu', typeof s.queue_load_max_cpu_percent !== 'undefined' ? s.queue_load_max_cpu_percent : 80);
 
             setCheck('setting-allow-kill', s.enduser_allow_kill);
             setCheck('setting-allow-export', s.enduser_allow_export);
@@ -1140,7 +1143,13 @@ const UniselvResMan = {
         };
         const getVal = (id, def) => {
             const el = document.getElementById(id);
-            return el ? parseInt(el.value, 10) : def;
+            const v = el ? parseInt(el.value, 10) : NaN;
+            return Number.isFinite(v) ? v : def;
+        };
+        const getFloatVal = (id, def) => {
+            const el = document.getElementById(id);
+            const v = el ? parseFloat(el.value) : NaN;
+            return Number.isFinite(v) ? v : def;
         };
 
         const payload = {
@@ -1154,6 +1163,9 @@ const UniselvResMan = {
             alert_threshold_cpu: getVal('setting-thresh-cpu', 75),
             alert_threshold_mem: getVal('setting-thresh-mem', 80),
             alert_threshold_tasks: getVal('setting-thresh-tasks', 80),
+            queue_load_note_enabled: getCheck('setting-queue-load-note-enabled'),
+            queue_load_min_load1: getFloatVal('setting-queue-load-min-load1', 4.0),
+            queue_load_max_cpu_percent: getVal('setting-queue-load-max-cpu', 80),
             enduser_allow_kill: getCheck('setting-allow-kill'),
             enduser_allow_export: getCheck('setting-allow-export'),
             enduser_allow_db_trace: getCheck('setting-allow-db-trace')
@@ -3344,6 +3356,53 @@ const UniselvResMan = {
         }, 2000);
     },
 
+    getQueueLoadNoteState: function(host) {
+        const noteText = this.translate('load_queue_throttled_note', 'Queue load from CPU-throttled accounts; cores not saturated');
+        const data = host && typeof host === 'object' ? host : {};
+        if (typeof data.throttled_queue_load_active === 'boolean') {
+            const active = data.throttled_queue_load_active;
+            return {
+                active,
+                note: active ? (data.throttled_queue_load_note || noteText) : '',
+            };
+        }
+        const telemetryAvailable = data.telemetry_available !== false;
+        const enabled = data.queue_load_note_enabled !== false && data.queue_load_note_enabled !== 0 && data.queue_load_note_enabled !== '0';
+        const minLoad = this.metricNumber(data.queue_load_min_load1) ?? 4;
+        const maxCpu = this.metricNumber(data.queue_load_max_cpu_percent) ?? 80;
+        const load1 = telemetryAvailable ? this.metricNumber(data.load1) : null;
+        const cpu = telemetryAvailable ? this.metricNumber(data.cpu_percent) : null;
+        const active = Boolean(telemetryAvailable && enabled && load1 !== null && cpu !== null && load1 > minLoad && cpu >= 0 && cpu < maxCpu);
+        return { active, note: active ? noteText : '' };
+    },
+
+    updateAdminLoadNotes: function(host) {
+        const data = host && typeof host === 'object' ? host : {};
+        const fmt = (key) => {
+            const val = data.telemetry_available === false ? null : this.metricNumber(data[key]);
+            return val === null ? '—' : val.toFixed(2);
+        };
+        const bannerValsEl = document.getElementById('admin-banner-load-values');
+        if (bannerValsEl) bannerValsEl.textContent = `${fmt('load1')}, ${fmt('load5')}, ${fmt('load15')}`;
+
+        const state = this.getQueueLoadNoteState(data);
+        const bannerNoteEl = document.getElementById('admin-banner-load-note');
+        if (bannerNoteEl) {
+            bannerNoteEl.hidden = !state.active;
+            bannerNoteEl.textContent = state.active ? state.note : '';
+            bannerNoteEl.title = state.active ? state.note : '';
+            bannerNoteEl.classList.toggle('is-active', state.active);
+        }
+
+        const cardNoteEl = document.getElementById('admin-card-load-note');
+        if (cardNoteEl) {
+            cardNoteEl.textContent = state.active ? state.note : 'Runnable tasks and uninterruptible waits';
+            cardNoteEl.classList.toggle('uniselv-queue-load-note', state.active);
+            cardNoteEl.classList.toggle('is-active', state.active);
+            cardNoteEl.classList.toggle('sub-muted', !state.active);
+        }
+    },
+
     // ==================== ADMIN OVERVIEW LIVE POLLING ====================
     loadAdminOverview: function() {
         this.requestLiveTelemetry('overview', (err, res) => {
@@ -3400,6 +3459,7 @@ const UniselvResMan = {
             if (load1El) load1El.textContent = loadValue('load1');
             const loadSubEl = document.getElementById('admin-card-load-sub-values');
             if (loadSubEl) loadSubEl.textContent = '5m: ' + loadValue('load5') + ' | 15m: ' + loadValue('load15');
+            if (typeof this.updateAdminLoadNotes === 'function') this.updateAdminLoadNotes(host);
             const loadStatus = document.getElementById('admin-load-status');
             if (loadStatus) {
                 const {load} = this.adminGaugePercentages(host, shield);

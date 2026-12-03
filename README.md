@@ -1,4 +1,6 @@
-Current runtime release: **1.6.1**. Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, and OpenSwoole/RoadRunner, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
+Current runtime release: **1.6.2**. Dashboard Throttled Queue-Load Clarity (`Queue load from CPU-throttled accounts; cores not saturated` indicator & configurable thresholds), Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, and OpenSwoole/RoadRunner, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
+
+> Previous release **1.6.1**, 2026-12-03. Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & shrink), `golden.slice` Aggregate CPU Accounting & Loop-Skew Elimination.
 
 > Previous release **1.6.0**, 2026-11-26. Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing & Transient Scope Leak Elimination.
 
@@ -85,6 +87,7 @@ UNISELV Resource Manager bridges native Webuzo Resource Limits (`/var/webuzo/cgr
 - **Server Overview & Golden Shield Headroom:**
   - Aggregated server CPU, RAM, swap, and I/O pressure.
   - Shared aggregate headroom policy: 4 vCPU scales to 340% managed hosting allocation + 60% dedicated system/admin reserve; 1280 MiB RAM physical safety reserve.
+  - Throttled queue-load clarity: Server Overview displays `"Queue load from CPU-throttled accounts; cores not saturated"` whenever Load Average exceeds the configured threshold (`queue_load_min_load1`, default `4.0`) while host CPU stays below `queue_load_max_cpu_percent` (default `80%`), distinguishing cgroup-throttled run-queue waiting from true CPU core exhaustion.
   - Protection of system services without assigning a rigid dedicated single core.
 - **All-Accounts Inventory:** Real-time table covering all hosting accounts (`ub1` through `ub7`), active plans, kernel CPU/RAM utilization, and synchronization health.
 - **Native Plan Synchronization & Audit:**
@@ -134,7 +137,7 @@ uniselv-resource-manager/
 │   ├── platform_manager.py         # Managed Laravel, Redis ACL & Chrome lifecycle manager
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.6.1`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.6.2`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -151,7 +154,7 @@ uniselv-resource-manager/
 │   │   └── app.js                  # Frontend controllers & SVG chart renderers
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.6.1.zip        # Release archive for v1.6.1
+├── uniselv-resman-1.6.2.zip        # Release archive for v1.6.2
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design

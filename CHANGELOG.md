@@ -1,3 +1,10 @@
+## 1.6.2 — 2026-12-03
+
+- **Throttled Queue-Load Clarity on Server Overview (`agent/collector.py`, `agent/ipc_server.py`, `plugin/uniselv-resman.php`, `plugin/assets/app.js`, `plugin/assets/style.css`)**:
+  - **Queue-Load Classification & Live Dashboard Note**: Added `classify_throttled_queue_load()` (backed in the UI by `uniselv_queue_load_note_state()` in PHP and `getQueueLoadNoteState()` / `updateAdminLoadNotes()` in JS) so Server Overview displays `"Queue load from CPU-throttled accounts; cores not saturated"` right beside Load Averages in the hardware banner and in the `SYSTEM LOAD` card footer whenever 1-minute Load Average exceeds `queue_load_min_load1` (default `4.0`) while host CPU remains below `queue_load_max_cpu_percent` (default `80%`). This clarifies why kernel run-queue load alerts (such as CSF/lfd load emails) can trigger even when CPU cores still have idle capacity because cgroup-throttled PHP workers remain in runnable state (`R`).
+  - **Configurable Alert Context Thresholds (`agent/schema.py`, `plugin/install.php`, Feature Settings UI)**: Added `queue_load_note_enabled` (default enabled), `queue_load_min_load1` (valid `1.0..128.0`, default `4.0`), and `queue_load_max_cpu_percent` (valid `10..99`, default `80`) controls under *System & Agent Health → Warning Alert Thresholds*.
+  - **Verification & Release Hygiene**: Added `test_queue_load_note.py` covering backend `action_admin_overview` boundary conditions, `action_save_feature_settings` validation, PHP helper output, and Node-executed JS live DOM updates; updated `README.md`, `CHANGELOG.md`, `plugin/info.json`, `plugin/uniselv-resman.php`, and help metadata for `v1.6.2`.
+
 ## 1.6.1 — 2026-12-03
 
 - **Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`core/webuzo-isolation.py`, `plugin/core/webuzo-isolation.py`)**:

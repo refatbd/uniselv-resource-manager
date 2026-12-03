@@ -28,7 +28,7 @@ except ImportError:
     fcntl = None
 from typing import Dict, Any, List, Optional, Tuple, Set
 
-from collector import parse_int_file, parse_key_value_file, redact_command_line
+from collector import classify_throttled_queue_load, parse_int_file, parse_key_value_file, redact_command_line
 from golden_shield_manager import GoldenShieldManager
 
 def format_bytes(b: Any) -> str:
@@ -2089,6 +2089,14 @@ class IpcRequestHandler:
         gs_status['memory_measurement'] = 'golden.slice/memory.current' if aggregate_mem is not None else 'unavailable'
         host_dict['telemetry_available'] = bool(sys_m)
         host_dict['last_sample_epoch'] = sys_dict.get('timestamp')
+        host_dict.update(
+            classify_throttled_queue_load(
+                host_dict['load1'],
+                host_dict['cpu_percent'],
+                telemetry_available=host_dict['telemetry_available'],
+                settings=getattr(self.collector, 'settings', None),
+            )
+        )
 
         # Real-time top consumers calculation from latest samples
         top_list = sorted(
@@ -3064,6 +3072,7 @@ class IpcRequestHandler:
             'alert_threshold_cpu': (10, 100),
             'alert_threshold_mem': (10, 100),
             'alert_threshold_tasks': (10, 100),
+            'queue_load_max_cpu_percent': (10, 99),
             'retention_samples_days': (1, 365),
             'retention_snapshots_days': (1, 180),
             'retention_events_days': (1, 365),
@@ -3075,13 +3084,15 @@ class IpcRequestHandler:
         allowed_float_keys = {
             'circuit_breaker_load_threshold': (0.5, 50.0),
             'circuit_breaker_recovery_threshold': (0.1, 40.0),
+            'queue_load_min_load1': (1.0, 128.0),
         }
         allowed_bool_keys = [
             'telemetry_enabled', 'snapshot_on_throttle', 'snapshot_on_oom',
             'snapshot_on_task_limit', 'enduser_allow_kill', 'enduser_allow_export',
             'enduser_allow_db_trace', 'auto_prune_hourly',
             'enable_runaway_watchdog', 'enable_circuit_breaker',
-            'runaway_watchdog_kill_enabled', 'watchdog_require_account_saturation'
+            'runaway_watchdog_kill_enabled', 'watchdog_require_account_saturation',
+            'queue_load_note_enabled',
         ]
 
         validated = {}

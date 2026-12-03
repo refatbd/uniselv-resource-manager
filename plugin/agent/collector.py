@@ -1,5 +1,6 @@
 import os
 import sys
+import math
 import time
 import json
 import stat
@@ -148,6 +149,62 @@ def read_pids_events_tree(root):
     return total
 
 
+THROTTLED_QUEUE_LOAD_NOTE = 'Queue load from CPU-throttled accounts; cores not saturated'
+
+
+def classify_throttled_queue_load(
+    load1: Any,
+    cpu_percent: Any,
+    telemetry_available: bool = True,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Identify high Linux run-queue load caused by cgroup CPU throttling under unsaturated cores."""
+    cfg = settings if isinstance(settings, dict) else {}
+    raw_enabled = cfg.get('queue_load_note_enabled', True)
+    if isinstance(raw_enabled, str):
+        enabled = raw_enabled.strip().lower() not in ('0', 'false', 'no', 'off', '')
+    else:
+        enabled = bool(raw_enabled)
+
+    try:
+        min_load1 = float(cfg.get('queue_load_min_load1', 4.0))
+        if not math.isfinite(min_load1) or min_load1 <= 0.0:
+            min_load1 = 4.0
+    except (TypeError, ValueError):
+        min_load1 = 4.0
+
+    try:
+        max_cpu_pct = int(round(float(cfg.get('queue_load_max_cpu_percent', 80))))
+        if max_cpu_pct <= 0 or max_cpu_pct > 100:
+            max_cpu_pct = 80
+    except (TypeError, ValueError):
+        max_cpu_pct = 80
+
+    try:
+        load_val = float(load1)
+        cpu_val = float(cpu_percent)
+        finite_metrics = math.isfinite(load_val) and math.isfinite(cpu_val)
+    except (TypeError, ValueError):
+        load_val = 0.0
+        cpu_val = 0.0
+        finite_metrics = False
+
+    active = bool(
+        enabled
+        and telemetry_available
+        and finite_metrics
+        and load_val > min_load1
+        and 0.0 <= cpu_val < float(max_cpu_pct)
+    )
+    return {
+        'throttled_queue_load_active': active,
+        'throttled_queue_load_note': THROTTLED_QUEUE_LOAD_NOTE if active else '',
+        'queue_load_note_enabled': enabled,
+        'queue_load_min_load1': round(min_load1, 2),
+        'queue_load_max_cpu_percent': max_cpu_pct,
+    }
+
+
 class MetricsCollector:
     def __init__(self, db_path: str = '/var/lib/uniselv-resource-manager/resman.sqlite'):
         self.db_path = db_path
@@ -196,6 +253,9 @@ class MetricsCollector:
                 'alert_threshold_cpu': int(rows.get('alert_threshold_cpu', '75')),
                 'alert_threshold_mem': int(rows.get('alert_threshold_mem', '80')),
                 'alert_threshold_tasks': int(rows.get('alert_threshold_tasks', '80')),
+                'queue_load_note_enabled': bool(int(rows.get('queue_load_note_enabled', '1'))),
+                'queue_load_min_load1': float(rows.get('queue_load_min_load1', '4.0')),
+                'queue_load_max_cpu_percent': int(float(rows.get('queue_load_max_cpu_percent', '80'))),
                 'enduser_allow_kill': bool(int(rows.get('enduser_allow_kill', '1'))),
                 'enduser_allow_export': bool(int(rows.get('enduser_allow_export', '1'))),
                 'enduser_allow_db_trace': bool(int(rows.get('enduser_allow_db_trace', '1'))),
@@ -230,6 +290,9 @@ class MetricsCollector:
                 'alert_threshold_cpu': 75,
                 'alert_threshold_mem': 80,
                 'alert_threshold_tasks': 80,
+                'queue_load_note_enabled': True,
+                'queue_load_min_load1': 4.0,
+                'queue_load_max_cpu_percent': 80,
                 'enduser_allow_kill': True,
                 'enduser_allow_export': True,
                 'enduser_allow_db_trace': True,

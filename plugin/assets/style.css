@@ -260,6 +260,27 @@
 @media (max-width: 768px) {
     .uniselv-hardware-sep { display: none; }
 }
+.uniselv-queue-load-note[hidden] {
+    display: none;
+}
+.uniselv-queue-load-note.is-active {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    font-size: 0.71rem;
+    font-weight: 600;
+    line-height: 1.35;
+    background: var(--uniselv-warning-bg);
+    color: var(--uniselv-warning);
+    border: 1px solid var(--uniselv-warning-border);
+    white-space: normal;
+}
+.uniselv-gauge-card .uniselv-card-sub .uniselv-queue-load-note.is-active {
+    margin-top: 4px;
+    font-size: 0.69rem;
+    padding: 2px 7px;
+}
 
 /* ==================== TABS NAVIGATION WITH ICONS ==================== */
 .uniselv-tabs {

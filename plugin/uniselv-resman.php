@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: UNISELV Resource Manager
-Version: 1.6.1
+Version: 1.6.2
 Description: Enterprise Resource Management, Cgroups v2 Isolation, Real-Time Monitoring & Telemetry for Webuzo.
 Author: Refat Rahman
 Author URI: https://refat.ovh
@@ -40,6 +40,7 @@ function uniselv_get_i18n_dict() {
             'chart_io' => 'Disk throughput',
             'load_elevated' => 'Elevated',
             'load_below' => 'Below capacity',
+            'load_queue_throttled_note' => 'Queue load from CPU-throttled accounts; cores not saturated',
             'unavailable' => 'Unavailable',
             'brand_title' => 'UNISELV Resource Manager',
             'brand_subtitle' => 'Server telemetry and resource limits',
@@ -129,6 +130,7 @@ function uniselv_get_i18n_dict() {
             'chart_io' => 'ডিস্ক থ্রুপুট',
             'load_elevated' => 'বেশি লোড',
             'load_below' => 'ক্ষমতার নিচে',
+            'load_queue_throttled_note' => 'Queue load from CPU-throttled accounts; cores not saturated',
             'unavailable' => 'তথ্য নেই',
             'brand_title' => 'ইউনিসেলভ রিসোর্স ম্যানেজার',
             'brand_subtitle' => 'সার্ভারের ব্যবহার ও রিসোর্স সীমা',
@@ -205,6 +207,29 @@ function __u($key, $locale = 'en') {
         return $dict['en'][$key];
     }
     return $key;
+}
+
+/**
+ * Determine whether high 1m load average is CPU-throttled queue wait under unsaturated host cores.
+ */
+function uniselv_queue_load_note_state($host) {
+    $note = 'Queue load from CPU-throttled accounts; cores not saturated';
+    if (!is_array($host)) {
+        return ['active' => false, 'note' => ''];
+    }
+    if (array_key_exists('throttled_queue_load_active', $host)) {
+        $active = !empty($host['throttled_queue_load_active']);
+        $msg = !empty($host['throttled_queue_load_note']) ? (string)$host['throttled_queue_load_note'] : $note;
+        return ['active' => $active, 'note' => $active ? $msg : ''];
+    }
+    $telemetry_ok = !empty($host['telemetry_available']);
+    $enabled = !array_key_exists('queue_load_note_enabled', $host) || !empty($host['queue_load_note_enabled']);
+    $min_load = isset($host['queue_load_min_load1']) && is_numeric($host['queue_load_min_load1']) ? (float)$host['queue_load_min_load1'] : 4.0;
+    $max_cpu = isset($host['queue_load_max_cpu_percent']) && is_numeric($host['queue_load_max_cpu_percent']) ? (float)$host['queue_load_max_cpu_percent'] : 80.0;
+    $load1 = isset($host['load1']) && is_numeric($host['load1']) ? (float)$host['load1'] : null;
+    $cpu = isset($host['cpu_percent']) && is_numeric($host['cpu_percent']) ? (float)$host['cpu_percent'] : null;
+    $active = ($telemetry_ok && $enabled && $load1 !== null && $cpu !== null && $load1 > $min_load && $cpu >= 0.0 && $cpu < $max_cpu);
+    return ['active' => $active, 'note' => $active ? $note : ''];
 }
 
 // ==================== LIFECYCLE HOOKS ====================
@@ -585,13 +610,13 @@ function uniselv_resman_admin_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.1' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.2' . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.1' . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.2' . '"></script>';
 
     echo '<div class="uniselv-container" id="uniselv-main-container">';
     echo '<script>(function(){try{var t=localStorage.getItem("uniselv_theme")||"light";document.getElementById("uniselv-main-container").setAttribute("data-theme",t);}catch(e){}})();</script>';
@@ -691,6 +716,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
     $l1 = isset($host['load1']) && !empty($host['telemetry_available']) ? number_format((float)$host['load1'], 2) : '—';
     $l5 = isset($host['load5']) && !empty($host['telemetry_available']) ? number_format((float)$host['load5'], 2) : '—';
     $l15 = isset($host['load15']) && !empty($host['telemetry_available']) ? number_format((float)$host['load15'], 2) : '—';
+    $load_note_state = uniselv_queue_load_note_state($host);
 
     echo '<div id="tab-overview" class="uniselv-tab-content active">
         <div id="uniselv-active-boosts-banner"></div>
@@ -716,7 +742,10 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         <div class="uniselv-hardware-sep"></div>
         <div class="uniselv-hardware-item">
             <span class="uniselv-hardware-label">Load Averages</span>
-            <span class="uniselv-hardware-value tabular">' . $l1 . ', ' . $l5 . ', ' . $l15 . '</span>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="uniselv-hardware-value tabular" id="admin-banner-load-values">' . $l1 . ', ' . $l5 . ', ' . $l15 . '</span>
+                <span id="admin-banner-load-note" class="uniselv-queue-load-note' . ($load_note_state['active'] ? ' is-active' : '') . '"' . ($load_note_state['active'] ? '' : ' hidden') . ' title="' . htmlspecialchars($load_note_state['active'] ? $load_note_state['note'] : '', ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($load_note_state['active'] ? $load_note_state['note'] : '', ENT_QUOTES, 'UTF-8') . '</span>
+            </div>
         </div>
         <div class="uniselv-hardware-sep"></div>
         <div class="uniselv-hardware-item">
@@ -941,7 +970,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                         <span class="eq-bar bar-7"></span>
                     </div>
                 </div>
-                <div class="uniselv-card-sub" id="admin-card-load-sub"><span id="admin-card-load-sub-values">5m: ' . $l5 . ' | 15m: ' . $l15 . '</span><br><span class="sub-muted">Runnable tasks and uninterruptible waits</span></div>
+                <div class="uniselv-card-sub" id="admin-card-load-sub"><span id="admin-card-load-sub-values">5m: ' . $l5 . ' | 15m: ' . $l15 . '</span><br><span class="' . ($load_note_state['active'] ? 'uniselv-queue-load-note is-active' : 'sub-muted') . '" id="admin-card-load-note">' . htmlspecialchars($load_note_state['active'] ? $load_note_state['note'] : 'Runnable tasks and uninterruptible waits', ENT_QUOTES, 'UTF-8') . '</span></div>
             </div>
         </div>
     </div>';
@@ -2106,10 +2135,34 @@ Do not use the customer port (2003). An unattended external provider route has n
                         <small style="color: var(--uniselv-text-muted); display: block; margin-top: 4px;">Default: 80%. Displays moderate pressure warning badge.</small>
                     </div>
 
-                    <div class="uniselv-form-group" style="margin-bottom: 0;">
+                    <div class="uniselv-form-group">
                         <label class="uniselv-form-label">Active Tasks / PIDs Warning Threshold (% of Limit)</label>
                         <input type="number" id="setting-thresh-tasks" min="10" max="99" class="uniselv-form-input" style="max-width: 100%;" value="80">
                         <small style="color: var(--uniselv-text-muted); display: block; margin-top: 4px;">Default: 80%. Warns when worker threads approach ceiling.</small>
+                    </div>
+
+                    <div class="uniselv-switch-container" style="margin-top: 12px;">
+                        <div class="uniselv-switch-text">
+                            <div class="uniselv-switch-title">Show Throttled Queue-Load Note</div>
+                            <div class="uniselv-switch-desc">Clarifies on Server Overview when high Load Avg reflects CPU-throttled account queues rather than saturated cores.</div>
+                        </div>
+                        <label class="uniselv-switch">
+                            <input type="checkbox" id="setting-queue-load-note-enabled" checked>
+                            <span class="uniselv-slider"></span>
+                        </label>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px;">
+                        <div class="uniselv-form-group" style="margin-bottom: 0;">
+                            <label class="uniselv-form-label">Queue-Load Min 1m Load</label>
+                            <input type="number" id="setting-queue-load-min-load1" min="1" max="128" step="0.5" class="uniselv-form-input" style="max-width: 100%;" value="4">
+                            <small style="color: var(--uniselv-text-muted); display: block; margin-top: 4px;">Default: 4.0 (&gt; threshold triggers note).</small>
+                        </div>
+                        <div class="uniselv-form-group" style="margin-bottom: 0;">
+                            <label class="uniselv-form-label">Queue-Load Max Host CPU (%)</label>
+                            <input type="number" id="setting-queue-load-max-cpu" min="10" max="99" class="uniselv-form-input" style="max-width: 100%;" value="80">
+                            <small style="color: var(--uniselv-text-muted); display: block; margin-top: 4px;">Default: 80% (&lt; threshold shows note).</small>
+                        </div>
                     </div>
                 </div>
 
@@ -2464,13 +2517,13 @@ function uniselv_resman_enduser_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.1' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.2' . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.1' . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.2' . '"></script>';
 
     echo '<div class="uniselv-container" id="uniselv-main-container">';
     echo '<script>(function(){try{var t=localStorage.getItem("uniselv_theme")||"light";document.getElementById("uniselv-main-container").setAttribute("data-theme",t);}catch(e){}})();</script>';
