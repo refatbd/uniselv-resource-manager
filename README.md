@@ -1,4 +1,4 @@
-Current runtime release: **1.6.2**. Dashboard Throttled Queue-Load Clarity (`Queue load from CPU-throttled accounts; cores not saturated` indicator & configurable thresholds), Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, and OpenSwoole/RoadRunner, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
+Current runtime release: **1.6.3**. Cloudflare WARP Local SOCKS5 Proxy Governance (`127.0.0.1:40000`, `nftables` UID owner firewall, `warp-cli` lockdown, 5-minute drift self-healing, Consumer WARP+ licensing, CSF egress diagnostics + Webuzo CSF UI guidance & live tunnel check, and 9-Services Stack Suite), Dynamic Server & Plugin Port Inventory (`3B`, `ss -H -tulnp` live host + Webuzo socket conflict prevention), Dashboard Throttled Queue-Load Clarity (`Queue load from CPU-throttled accounts; cores not saturated` indicator & configurable thresholds), Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, OpenSwoole/RoadRunner, and Cloudflare WARP Proxy, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
 
 > Previous release **1.6.1**, 2026-12-03. Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & shrink), `golden.slice` Aggregate CPU Accounting & Loop-Skew Elimination.
 
@@ -105,8 +105,8 @@ UNISELV Resource Manager bridges native Webuzo Resource Limits (`/var/webuzo/cgr
   - On-Demand Optimization: One-click "Prune & Optimize Database Now" action triggering WAL checkpoint truncation and filesystem VACUUM.
   - Continuous tracking of daemon RSS memory (bounded by `MemoryMax=256M`).
 
-### 3. Modern 8-Services Diagnostic Suite (`act=uniselv-resman`)
-- **Real-Time Interactive Service Matrix:** Instant health status, port binding, and operational diagnostics for 8 modern services:
+### 3. Modern 9-Services Diagnostic Suite (`act=uniselv-resman`)
+- **Real-Time Interactive Service Matrix:** Instant health status, port binding, and operational diagnostics for 9 modern services:
   - **Redis 6+ In-Memory Store:** Full Redis ACL authentication (`AUTH <username> <password>`) adhering to Webuzo prefix rules (`u_<user>`), eliminating passwordless exposures, hashing tenant secrets (`SHA-256 Hash Stored`), and automatically recovering `/usr/local/apps/redis/users.acl` from root-only durable backups after Webuzo package upgrades.
   - **Supervisor Process Manager:** Resilient process supervision with container-hardened `/var/run/supervisord.pid` inspection bypassing `/proc` `hidepid=invisible` tenant restrictions.
   - **Laravel Queue Workers:** Managed asynchronous worker pools isolated inside tenant cgroups (`golden-<uid>.slice`).
@@ -115,12 +115,14 @@ UNISELV Resource Manager bridges native Webuzo Resource Limits (`/var/webuzo/cgr
   - **Laravel Task Scheduler:** Automated recurrence dispatcher eliminating manual crontab drift.
   - **Chrome Browser Engine (Headless):** Google Chrome rendering engine secured under Unix group `uniselv-chrome` (`0750`).
   - **OpenSwoole / RoadRunner:** High-concurrency coroutine HTTP execution runtime with multi-PHP branch discovery.
-- **1-Click "Test All 8 Services":** Parallel diagnostic suite delivering sub-second execution with visual status pill indicators (`VERIFIED ACTIVE ✓`).
-- **100% Technical English Help & About Documentation:** Dynamic versioned Admin & Enduser Help/About tabs (`admin_help.php`, `enduser_help.php`) covering Redis `SHA-256` single-display ACL workflow, Chrome Engine ACL governance, live PHP branch discovery, diagnostic runbooks, and `docs/`-optional warning-safe rendering.
+  - **Cloudflare WARP Local SOCKS5 Proxy:** Dedicated local SOCKS5 proxy (`127.0.0.1:40000` default) strictly isolated by `/usr/bin/warp-cli` lockdown (`0750 root:root`), `nftables` `table inet uniselv_warp` UID filtering, global/per-account/plan governance, CSF outbound UDP diagnostics + Webuzo CSF UI setup steps, and live `cdn-cgi/trace` health verification (`warp=on`) without altering host default routes (`ens3`).
+- **1-Click "Test All 9 Services":** Parallel diagnostic suite delivering sub-second execution with visual status pill indicators (`VERIFIED ACTIVE ✓` / `SKIPPED (OPTIONAL)`), plus `WARP_PROXY_URL` generation in **Copy Complete .env** and copyable Laravel, cURL, Node.js, Puppeteer + Chrome, and Python snippets.
+- **100% Technical English Help & About Documentation:** Dynamic versioned Admin & Enduser Help/About tabs (`admin_help.php`, `enduser_help.php`) covering Redis `SHA-256` single-display ACL workflow, Chrome Engine ACL governance, Cloudflare WARP Proxy & Webuzo CSF UI configuration (`UDP_OUT`/`UDP6_OUT`, `CSF + Tunnel Check`), dynamic `ss -tulnp` port scanning, live PHP branch discovery, diagnostic runbooks, and `docs/`-optional warning-safe rendering.
 
 ### 4. Enterprise Admin Automation & VPS Setup Tools
 - **OS Build Preflight Toolchain:** One-click preflight verification and automated background installer for system build tools (`gcc`, `g++`, `make`, `autoconf`, `curl`, `tar`, `unzip`, `git`, `systemd-run`, `composer`, `supervisord`, `redis-cli`) ensuring effortless onboarding on new VPS servers.
-- **Multi-Tenant Redis ACL & Port Registry:** Dedicated collision-free port blocks (`20000-59990`) and tenant ACL isolation preventing cross-tenant data leaks.
+- **CSF Egress Detection & Live WARP Tunnel Diagnostics (`1C`):** Inspects `/etc/csf/csf.conf` (`TESTING="0"` and active `csf`) for required outbound UDP ports (`443,2408,4443,8095,8443` in `UDP_OUT`/`UDP6_OUT`), displays step-by-step **Webuzo Admin → ConfigServer Security & Firewall (CSF) → Firewall Configuration** instructions when blocked, and provides a 1-click **CSF + Tunnel Check** (`Re-check CSF & Test WARP`) button verifying CSF egress, `warp-svc` proxy state, and live `cdn-cgi/trace`.
+- **Multi-Tenant Redis ACL, Port Registry & Dynamic Host Port Inventory (`3B`):** Dedicated collision-free port blocks (`20000-59990`) and tenant ACL isolation backed by live kernel socket scanning (`ss -H -tulnp`) across Webuzo panel (`2003`, `2005`, `6606`, etc.), web servers, databases, mail, SSH, and plugin allocations—complete with live search, category filters, conflict alerts, **Rescan Server Ports**, and automatic avoidance of already-bound host ports.
 - **Zero-Terminal Application Services Matrix:** Manage Supervisor daemons, worker budgets, and scheduled tasks directly from the administrative UI without requiring shell access.
 
 ---
@@ -137,7 +139,7 @@ uniselv-resource-manager/
 │   ├── platform_manager.py         # Managed Laravel, Redis ACL & Chrome lifecycle manager
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.6.2`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.6.3`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -148,13 +150,13 @@ uniselv-resource-manager/
 │   ├── enduser_locations_uniselv-resman.conf # Nginx route for Webuzo Enduser
 │   ├── views/
 │   │   ├── admin_help.php          # Searchable Admin Help & About view
-│   │   └── enduser_help.php        # Searchable Enduser 8-Services Guide & About view
+│   │   └── enduser_help.php        # Searchable Enduser 9-Services Guide & About view
 │   ├── assets/
 │   │   ├── style.css               # Accessible styling (contrast & explicit labels)
 │   │   └── app.js                  # Frontend controllers & SVG chart renderers
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.6.2.zip        # Release archive for v1.6.2
+├── uniselv-resman-1.6.3.zip        # Release archive for v1.6.3
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design

@@ -4887,6 +4887,7 @@ const UniselvResMan = {
             const lrv = d.laravel || {};
             const redis = d.redis || {};
             const ports = d.port_allocations || [];
+            const portInv = d.port_inventory || {};
             const runtimes = d.runtimes || [];
             const logsData = d.logs || this._pltLogResult || {};
             const accounts = lrv.accounts || [];
@@ -5072,6 +5073,201 @@ const UniselvResMan = {
             matrixDet.append(matrixSum, matrixBody);
             chromeBox.append(matrixDet);
             host.append(chromeBox);
+
+            // 1C. Cloudflare WARP Proxy Governance & Access Control
+            const warp = d.warp || {};
+            const warpBox = mk('div', { style: 'background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:10px;padding:14px;margin-bottom:16px;' });
+            const warpHead = mk('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;' });
+            const warpInstalled = Boolean(warp.installed);
+            const warpGlobalEn = warp.globally_enabled !== false;
+            const warpConnected = Boolean(warp.connected);
+            const warpAllowedCount = warp.allowed_count || 0;
+            const warpTotalUsers = warp.total_users || accounts.length || 0;
+            const warpPort = warp.proxy_port || 40000;
+
+            const warpStatusBadges = mk('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;' });
+            warpStatusBadges.append(
+                mk('span', { class: `uniselv-badge ${warpInstalled ? (warpGlobalEn ? (warpConnected ? 'badge-normal' : 'badge-warning') : 'badge-warning') : 'badge-critical'}` },
+                    warpInstalled ? (warpGlobalEn ? (warpConnected ? `CONNECTED (${warp.account_type || 'Free WARP'})` : (warp.connection_state || 'DISCONNECTED')) : 'GLOBALLY DISABLED') : 'NOT INSTALLED'
+                ),
+                mk('span', { class: 'uniselv-badge badge-outline', style: 'font-size:0.75rem;' }, `Proxy: 127.0.0.1:${warpPort} (${warp.firewall_active ? 'nftables Active' : 'Firewall Pending'})`)
+            );
+            warpHead.append(
+                mk('h6', { style: 'font-weight:700;margin:0;' }, '1C. Cloudflare WARP Proxy Governance & Access Control'),
+                warpStatusBadges
+            );
+            warpBox.append(warpHead);
+            warpBox.append(mk('p', { style: 'margin:0 0 10px 0;font-size:0.82rem;color: var(--uniselv-text-muted);' },
+                'Zero-impact Cloudflare WARP Local SOCKS5 Proxy governance: runs strictly in proxy mode (never alters host default routes or other sites), locks warp-cli to root, and enforces per-UID nftables firewall rules.'
+            ));
+
+            const csfEgress = warp.csf_egress || {};
+            const warpStats = mk('div', { style: 'display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px;font-size:0.8rem;color: var(--uniselv-text-main);' });
+            warpStats.append(
+                mk('span', { class: 'uniselv-badge badge-outline' }, `CLI: ${warp.cli_path || '/usr/bin/warp-cli'} (${warp.cli_mode || '0750'})`),
+                mk('span', { class: 'uniselv-badge badge-outline' }, `Mode: ${warp.warp_mode || 'proxy'}`),
+                mk('span', { class: 'uniselv-badge badge-outline' }, `Permitted Accounts: ${warpAllowedCount} / ${warpTotalUsers}`),
+                mk('span', { class: 'uniselv-badge badge-outline' }, `Firewall Table: ${warp.firewall_table || 'inet uniselv_warp'}`),
+                mk('span', { class: `uniselv-badge ${csfEgress.egress_blocked ? 'badge-critical' : (csfEgress.csf_installed ? 'badge-normal' : 'badge-outline')}` },
+                    csfEgress.egress_blocked ? 'CSF Egress: BLOCKED' : (csfEgress.csf_installed ? 'CSF Egress: OK' : 'CSF: Not Detected')
+                )
+            );
+            warpBox.append(warpStats);
+
+            if (csfEgress.egress_blocked) {
+                const csfWarn = mk('div', { id: 'plt-warp-csf-warning', class: 'uniselv-alert-box alert-danger', style: 'margin-bottom:12px;' });
+                csfWarn.append(
+                    mk('div', { style: 'font-weight:700;margin-bottom:6px;' }, 'CSF Firewall Is Blocking Cloudflare WARP Outbound UDP Traffic'),
+                    mk('div', { style: 'font-size:0.82rem;margin-bottom:6px;' },
+                        `CSF OUTPUT policy is DROP. Missing UDP_OUT: ${(csfEgress.missing_udp_out || []).join(', ') || 'none'}`
+                        + ((csfEgress.missing_udp6_out || []).length ? ` | Missing UDP6_OUT: ${csfEgress.missing_udp6_out.join(', ')}` : '')
+                    ),
+                    this._mkCodeCopyBox(csfEgress.required_ports || '443,2408,4443,8095,8443', 'Copy Required WARP Ports')
+                );
+                const stepOl = mk('ol', { style: 'margin:8px 0 10px 18px;padding:0;font-size:0.81rem;line-height:1.55;' });
+                (csfEgress.webuzo_steps || []).forEach(st => stepOl.append(mk('li', {}, st)));
+                csfWarn.append(stepOl);
+                const bRecheckCsf = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button', id: 'plt-warp-csf-recheck-btn' }, '🔄 Re-check CSF & Test WARP');
+                bRecheckCsf.onclick = () => this.testWarpCsfAndConnect(bRecheckCsf);
+                csfWarn.append(bRecheckCsf);
+                warpBox.append(csfWarn);
+            }
+
+            const warpToolbar = mk('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center;background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:10px 12px;margin-bottom:10px;' });
+            const warpToggleLabel = mkCheck('plt-warp-global-toggle', 'Enable WARP Proxy Globally Across Server', warpGlobalEn);
+            const warpToggleInput = warpToggleLabel.querySelector('input');
+            if (warpToggleInput) {
+                warpToggleInput.onchange = () => this.toggleWarpGlobal(warpToggleInput.checked);
+            }
+            warpToolbar.append(warpToggleLabel);
+
+            const warpActions = mk('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-left:auto;' });
+            if (!warpInstalled) {
+                const bInstWarp = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button', id: 'plt-warp-install-btn' }, 'Install Cloudflare WARP');
+                bInstWarp.onclick = () => this.installWarpEngine();
+                warpActions.append(bInstWarp);
+            } else {
+                const bTestWarp = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, 'Run Smoke Test');
+                bTestWarp.onclick = () => this.testAdminWarp(bTestWarp);
+                const bCsfCheck = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button', id: 'plt-warp-csf-check-btn' }, 'CSF + Tunnel Check');
+                bCsfCheck.onclick = () => this.testWarpCsfAndConnect(bCsfCheck);
+                const bSyncWarp = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, 'Sync Firewall & Permissions');
+                bSyncWarp.onclick = () => this.syncWarpPermissions();
+                const bUninstWarp = mk('button', { class: 'uniselv-btn btn-danger btn-sm', type: 'button' }, 'Uninstall WARP');
+                bUninstWarp.onclick = () => this.uninstallWarpEngine();
+                warpActions.append(bTestWarp, bCsfCheck, bSyncWarp, bUninstWarp);
+            }
+            warpToolbar.append(warpActions);
+            warpBox.append(warpToolbar);
+
+            // WARP Port & Consumer WARP+ License Controls
+            const warpCfgRow = mk('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:10px 12px;margin-bottom:12px;' });
+            const portGrp = mk('div', { style: 'min-width:140px;' });
+            portGrp.append(
+                mk('label', { for: 'plt-warp-proxy-port', style: 'display:block;font-size:0.75rem;font-weight:600;color: var(--uniselv-text-muted);margin-bottom:4px;' }, 'Local SOCKS5 Port'),
+                mk('input', { id: 'plt-warp-proxy-port', type: 'number', min: '1024', max: '65535', value: String(warpPort), class: 'uniselv-form-input', style: 'width:130px;font-size:0.82rem;padding:5px 8px;' })
+            );
+            const licGrp = mk('div', { style: 'flex:1;min-width:210px;' });
+            licGrp.append(
+                mk('label', { for: 'plt-warp-license-key', style: 'display:block;font-size:0.75rem;font-weight:600;color: var(--uniselv-text-muted);margin-bottom:4px;' },
+                    warp.license_configured ? 'WARP+ License Key (Configured — leave blank to keep)' : 'Optional Consumer WARP+ License Key'
+                ),
+                mk('input', { id: 'plt-warp-license-key', type: 'password', placeholder: warp.license_configured ? '•••••••• (saved)' : 'Enter WARP+ key (optional)', class: 'uniselv-form-input', style: 'width:100%;font-size:0.82rem;padding:5px 8px;' })
+            );
+            const bSaveWarpCfg = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button' }, 'Save WARP Settings');
+            bSaveWarpCfg.onclick = () => this.saveWarpSettings();
+            warpCfgRow.append(portGrp, licGrp, bSaveWarpCfg);
+            if (warp.license_configured) {
+                const bResetWarpLic = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, 'Revert to Free WARP');
+                bResetWarpLic.onclick = () => this.revertWarpToFree();
+                warpCfgRow.append(bResetWarpLic);
+            }
+            warpBox.append(warpCfgRow);
+
+            const warpTestOut = mk('div', { id: 'plt-warp-test-output', style: 'margin-bottom:12px;' });
+            if (this._lastWarpCsfCheck) {
+                this._renderWarpCsfCheckResult(warpTestOut, this._lastWarpCsfCheck);
+            }
+            warpBox.append(warpTestOut);
+
+            const wMatrixDet = mk('details', { style: 'background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:10px 12px;', open: true });
+            const wMatrixSum = mk('summary', { style: 'cursor:pointer;font-size:0.83rem;font-weight:700;color: var(--uniselv-text-main);' }, `Tenant WARP Proxy Permission Matrix (${warpAllowedCount} of ${warpTotalUsers} Allowed)`);
+            const wMatrixBody = mk('div', { style: 'margin-top:10px;' });
+
+            const wMatrixBulk = mk('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;' });
+            const bAllowAllWarp = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, 'Grant WARP to All Accounts');
+            bAllowAllWarp.onclick = () => this.bulkUserWarpPermissions(true);
+            const bRevokeAllWarp = mk('button', { class: 'uniselv-btn btn-danger btn-sm', type: 'button' }, 'Revoke WARP from All Accounts');
+            bRevokeAllWarp.onclick = () => this.bulkUserWarpPermissions(false);
+            wMatrixBulk.append(bAllowAllWarp, bRevokeAllWarp, mk('span', { style: 'font-size:0.78rem;color: var(--uniselv-text-muted);' }, 'Updates nftables UID firewall & group "uniselv-warp" immediately.'));
+            wMatrixBody.append(wMatrixBulk);
+
+            const wFilterRow = mk('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;' });
+            const wSearchInput = mk('input', {
+                type: 'text',
+                placeholder: '🔍 Quick search account or plan...',
+                class: 'uniselv-form-input',
+                style: 'max-width:240px;font-size:0.78rem;padding:4px 10px;height:28px;'
+            });
+            const wFilterAll = mk('button', { class: 'uniselv-btn btn-sm btn-primary', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `All (${warpTotalUsers})`);
+            const wFilterAllowed = mk('button', { class: 'uniselv-btn btn-sm btn-outline', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `Allowed (${warpAllowedCount})`);
+            const wFilterExcluded = mk('button', { class: 'uniselv-btn btn-sm btn-outline', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `Excluded (${warpTotalUsers - warpAllowedCount})`);
+            wFilterRow.append(wSearchInput, wFilterAll, wFilterAllowed, wFilterExcluded);
+            wMatrixBody.append(wFilterRow);
+
+            const wMatrix = warp.user_matrix || [];
+            if (wMatrix.length) {
+                const wmWrap = mk('div', { class: 'uniselv-table-wrap', style: 'max-height:300px;overflow-y:auto;' });
+                const wmt = mk('table', { class: 'uniselv-table' });
+                const wmh = wmt.createTHead().insertRow();
+                ['Account', 'Plan', 'WARP Access', 'Firewall / Group', 'Quick Action'].forEach(c => wmh.append(mk('th', {}, c)));
+                const wmb = wmt.createTBody();
+
+                let wCurrentFilter = 'all';
+                const wFilterRows = () => {
+                    const q = wSearchInput.value.toLowerCase().trim();
+                    wmb.querySelectorAll('tr').forEach(tr => {
+                        const u = tr.dataset.username || '';
+                        const p = tr.dataset.plan || '';
+                        const granted = tr.dataset.granted === '1';
+                        const matchesSearch = !q || u.includes(q) || p.includes(q);
+                        let matchesFilter = true;
+                        if (wCurrentFilter === 'allowed') matchesFilter = granted;
+                        if (wCurrentFilter === 'excluded') matchesFilter = !granted;
+                        tr.style.display = (matchesSearch && matchesFilter) ? '' : 'none';
+                    });
+                };
+                wSearchInput.oninput = wFilterRows;
+                wFilterAll.onclick = () => { wCurrentFilter = 'all'; wFilterAll.className = 'uniselv-btn btn-sm btn-primary'; wFilterAllowed.className = 'uniselv-btn btn-sm btn-outline'; wFilterExcluded.className = 'uniselv-btn btn-sm btn-outline'; wFilterRows(); };
+                wFilterAllowed.onclick = () => { wCurrentFilter = 'allowed'; wFilterAllowed.className = 'uniselv-btn btn-sm btn-primary'; wFilterAll.className = 'uniselv-btn btn-sm btn-outline'; wFilterExcluded.className = 'uniselv-btn btn-sm btn-outline'; wFilterRows(); };
+                wFilterExcluded.onclick = () => { wCurrentFilter = 'excluded'; wFilterExcluded.className = 'uniselv-btn btn-sm btn-primary'; wFilterAll.className = 'uniselv-btn btn-sm btn-outline'; wFilterAllowed.className = 'uniselv-btn btn-sm btn-outline'; wFilterRows(); };
+
+                wMatrix.forEach(row => {
+                    const tr = wmb.insertRow();
+                    tr.dataset.username = (row.username || '').toLowerCase();
+                    tr.dataset.plan = (row.plan_name || '').toLowerCase();
+                    tr.dataset.granted = row.granted ? '1' : '0';
+
+                    const chk = mk('input', { type: 'checkbox' });
+                    chk.checked = Boolean(row.granted);
+                    chk.onchange = () => this.toggleUserWarpPermission(row.username, chk.checked);
+
+                    const stBadge = mk('span', { class: `uniselv-badge ${row.effective_allowed ? 'badge-normal' : 'badge-outline'}` }, row.effective_allowed ? 'UID PERMITTED' : 'BLOCKED');
+                    const quickBtn = mk('button', { class: `uniselv-btn btn-sm ${row.granted ? 'btn-danger' : 'btn-outline'}`, type: 'button', style: 'padding:2px 8px;font-size:0.72rem;' }, row.granted ? 'Revoke' : 'Grant');
+                    quickBtn.onclick = () => this.toggleUserWarpPermission(row.username, !row.granted);
+
+                    [row.username, row.plan_name, chk, stBadge, quickBtn].forEach(v => {
+                        const td = tr.insertCell();
+                        if (v instanceof Node) td.append(v);
+                        else td.textContent = String(v ?? '-');
+                    });
+                });
+                wmWrap.append(wmt);
+                wMatrixBody.append(wmWrap);
+            }
+            wMatrixDet.append(wMatrixSum, wMatrixBody);
+            warpBox.append(wMatrixDet);
+            host.append(warpBox);
 
             // 2. Laravel Stack & Supervisor — Install, Activate/Deactivate & User Permissions
             const sup = d.supervisor || pre.supervisor || {};
@@ -5409,6 +5605,11 @@ const UniselvResMan = {
                 pWrap.append(pt);
                 isoBox.append(pWrap);
             }
+
+            // 3B. Dynamic Server & Plugin Port Map (Conflict Prevention)
+            const portInvMount = mk('div', { id: 'plt-port-inventory-box', style: 'margin-top:14px;' });
+            this.renderPortInventoryBox(portInvMount, portInv);
+            isoBox.append(portInvMount);
             host.append(isoBox);
 
             // 4. Node/Python Containment, Heavy Binary Guard & Platform Settings
@@ -5906,7 +6107,7 @@ const UniselvResMan = {
             this.renderModernStackSuite(dashMount, this._platformServicesData);
             return;
         }
-        dashMount.innerHTML = '<div style="background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:12px;padding:16px;text-align:center;color: var(--uniselv-text-muted);font-size:0.85rem;"><span class="uniselv-card-pulse" style="display:inline-block;margin-right:8px;">●</span> Loading 8-Service Application Runtime & Stack Suite...</div>';
+        dashMount.innerHTML = '<div style="background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:12px;padding:16px;text-align:center;color: var(--uniselv-text-muted);font-size:0.85rem;"><span class="uniselv-card-pulse" style="display:inline-block;margin-right:8px;">●</span> Loading 9-Service Application Runtime & Stack Suite...</div>';
         this.callApi('platform_services', {}, (err, res) => {
             const d = res?.data || res;
             if (err || !d?.success) {
@@ -5931,6 +6132,7 @@ const UniselvResMan = {
         const supervisorData = d.supervisor || {};
         const oswData = d.openswoole || {};
         const chromeData = d.chrome || {};
+        const warpData = d.warp || {};
         const disc = lrv.discovered_apps || [];
         const activeSvcs = lrv.services || [];
 
@@ -5942,7 +6144,7 @@ const UniselvResMan = {
         const titleWrap = mk('div');
         const mainTitle = mk('h5', { class: 'uniselv-suite-title' },
             mk('span', { style: 'color:var(--uniselv-primary);font-size:1.25rem;' }, '⚡'),
-            'Modern Application & Runtime Stack (8 Services)'
+            'Modern Application & Runtime Stack (9 Services)'
         );
         const subTitle = mk('p', { class: 'uniselv-suite-subtitle' },
             'Live service status, interactive instant diagnostic tests, and copy-ready project implementation inputs for Laravel & web projects.'
@@ -5950,7 +6152,7 @@ const UniselvResMan = {
         titleWrap.append(mainTitle, subTitle);
 
         const actionsWrap = mk('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;' });
-        const testAllBtn = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button' }, '⚡ Test All 8 Services');
+        const testAllBtn = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button' }, '⚡ Test All 9 Services');
         testAllBtn.onclick = () => this.testAllStackServices(testAllBtn);
 
         const copyAllEnvBtn = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, '📋 Copy Complete .env');
@@ -5967,7 +6169,7 @@ const UniselvResMan = {
         topRow.append(titleWrap, actionsWrap);
         container.append(topRow);
 
-        // Grid of 8 Services
+        // Grid of 9 Services
         const grid = mk('div', { class: 'uniselv-suite-grid' });
 
         const servicesList = [
@@ -6091,6 +6293,21 @@ const UniselvResMan = {
                     ['PHP Runtimes', '7.4, 8.1, 8.2, 8.4']
                 ],
                 desc: 'Maintains Laravel in memory for instant request execution, up to 10,000 req/sec and 10x faster response time.'
+            },
+            {
+                key: 'warp',
+                title: 'Cloudflare WARP Proxy',
+                category: 'Private Outbound SOCKS5',
+                accent: '#f97316',
+                iconSvg: '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/></svg>',
+                iconBg: 'linear-gradient(135deg, #f97316, #c2410c)',
+                status: !warpData.installed ? 'NOT INSTALLED' : (warpData.effective_allowed ? 'ACTIVE & PERMITTED' : (warpData.globally_enabled ? 'DISABLED BY ADMIN' : 'GLOBALLY DISABLED')),
+                statusType: (warpData.installed && warpData.effective_allowed) ? 'active' : 'warning',
+                metrics: [
+                    ['SOCKS5', `127.0.0.1:${warpData.proxy_port || 40000}`],
+                    ['Isolation', 'UID Firewall']
+                ],
+                desc: 'UID-isolated Cloudflare WARP SOCKS5 proxy for API calls, scraping, and Puppeteer without needing a VPS.'
             }
         ];
 
@@ -6219,12 +6436,12 @@ const UniselvResMan = {
     },
 
     testAllStackServices: function(btnEl) {
-        const origText = btnEl ? btnEl.textContent : '⚡ Test All 8 Services';
+        const origText = btnEl ? btnEl.textContent : '⚡ Test All 9 Services';
         if (btnEl) {
             btnEl.disabled = true;
-            btnEl.textContent = '⏳ Testing All 8 Services...';
+            btnEl.textContent = '⏳ Testing All 9 Services...';
         }
-        UniselvNotify.info('Running full diagnostic test suite across all 8 modern services...');
+        UniselvNotify.info('Running full diagnostic test suite across all 9 modern services...');
         this.callApi('service_test', { service: 'all' }, (err, res) => {
             if (btnEl) {
                 btnEl.disabled = false;
@@ -6240,15 +6457,16 @@ const UniselvResMan = {
             let totalCount = 0;
             for (const [srvKey, r] of Object.entries(results)) {
                 totalCount++;
+                const skipped = Boolean(r.skipped);
                 const ok = r.success !== false;
                 if (ok) passedCount++;
                 const resEl = document.getElementById(`uniselv-test-res-${srvKey}`);
                 const pill = document.getElementById(`uniselv-pill-${srvKey}`);
                 if (pill) {
-                    pill.className = `uniselv-status-pill ${ok ? 'status-pill-active' : 'status-pill-warning'}`;
+                    pill.className = `uniselv-status-pill ${skipped ? 'status-pill-ready' : (ok ? 'status-pill-active' : 'status-pill-warning')}`;
                     pill.replaceChildren(
                         this._mkEl('span', { class: 'uniselv-status-dot' }),
-                        document.createTextNode(ok ? 'VERIFIED ACTIVE ✓' : 'TEST ATTENTION ⚠️')
+                        document.createTextNode(skipped ? 'SKIPPED (OPTIONAL)' : (ok ? 'VERIFIED ACTIVE ✓' : 'TEST ATTENTION ⚠️'))
                     );
                 }
                 if (resEl) {
@@ -6256,8 +6474,8 @@ const UniselvResMan = {
                     const wrap = this._mkEl('div');
                     const lat = r.latency_ms !== undefined ? ` (${r.latency_ms}ms)` : '';
                     wrap.append(
-                        this._mkEl('div', { style: `font-weight:700;color:${ok ? '#16a34a' : '#b45309'};` },
-                            ok ? `✓ Verified Active${lat}` : '⚠️ Attention Needed'
+                        this._mkEl('div', { style: `font-weight:700;color:${skipped ? '#64748b' : (ok ? '#16a34a' : '#b45309')};` },
+                            skipped ? '⏭ Skipped (Not permitted or not installed)' : (ok ? `✓ Verified Active${lat}` : '⚠️ Attention Needed')
                         )
                     );
                     const steps = r.steps || [];
@@ -6333,10 +6551,14 @@ const UniselvResMan = {
             body.append(this._mkCodeCopyBox(envSnippet, '📋 Copy .env Snippet'));
         }
 
-        const confSnippet = srvData.conf_snippet || srvData.browsershot_snippet || srvData.supervisor_snippet || srvData.apache_proxy_snippet || srvData.crontab_snippet;
+        const confSnippet = srvData.conf_snippet || srvData.browsershot_snippet || srvData.supervisor_snippet || srvData.apache_proxy_snippet || srvData.crontab_snippet || srvData.laravel_snippet;
         if (confSnippet) {
             body.append(mk('h6', { style: 'font-weight:700;font-size:0.88rem;margin:12px 0 4px 0;' }, 'Code / Config Snippet:'));
             body.append(this._mkCodeCopyBox(confSnippet, '📋 Copy Snippet'));
+        }
+        if (srvData.curl_snippet) {
+            body.append(mk('h6', { style: 'font-weight:700;font-size:0.88rem;margin:12px 0 4px 0;' }, 'PHP cURL Snippet:'));
+            body.append(this._mkCodeCopyBox(srvData.curl_snippet, '📋 Copy cURL Snippet'));
         }
 
         const cmd = srvData.artisan_cmd || srvData.octane_start_cmd;
@@ -6371,10 +6593,12 @@ const UniselvResMan = {
         const qEnv = impl.queue?.env_snippet || 'QUEUE_CONNECTION=redis';
         const octEnv = impl.openswoole?.env_snippet || '';
         const chrEnv = impl.chrome?.env_snippet || '';
+        const warpAllowed = Boolean((this._platformServicesData || {}).warp?.effective_allowed);
+        const warpEnv = warpAllowed ? (impl.warp?.env_snippet || '') : '';
 
-        const masterEnv = [
+        const sections = [
             `# ========================================================`,
-            `# UNISELV 8-SERVICE MODERN APPLICATION STACK ENVIRONMENT`,
+            `# UNISELV 9-SERVICE MODERN APPLICATION STACK ENVIRONMENT`,
             `# Account: ${impl.username || 'user'} | Domain: ${impl.domain || 'domain.com'}`,
             `# ========================================================`,
             ``,
@@ -6392,7 +6616,11 @@ const UniselvResMan = {
             ``,
             `# --- 5. OPENSWOOLE & LARAVEL OCTANE ---`,
             octEnv
-        ].join('\n');
+        ];
+        if (warpEnv) {
+            sections.push(``, `# --- 6. CLOUDFLARE WARP PROXY (SOCKS5) ---`, warpEnv);
+        }
+        const masterEnv = sections.join('\n');
 
         this.copyToClipboard(masterEnv, btnEl, 'Copied Complete .env! ✓');
         UniselvNotify.success('Complete unified .env block copied to clipboard!');
@@ -6418,7 +6646,7 @@ const UniselvResMan = {
             const disc = lrv.discovered_apps || [];
             host.replaceChildren();
 
-            // Mount Modern 8-Services Stack Suite at top of App Services & Tools
+            // Mount Modern 9-Services Stack Suite at top of App Services & Tools
             const suiteMount = mk('div', { id: 'uniselv-enduser-services-suite' });
             host.append(suiteMount);
             this.renderModernStackSuite(suiteMount, d);
@@ -6764,6 +6992,79 @@ const UniselvResMan = {
             snipDet.append(snipBody);
             euChromeBox.append(snipDet);
             host.append(euChromeBox);
+
+            // 6. Cloudflare WARP Proxy (Private Outbound Routing)
+            const euWarp = d.warp || {};
+            const euWarpInstalled = Boolean(euWarp.installed);
+            const euWarpOk = euWarpInstalled && Boolean(euWarp.effective_allowed);
+            const warpProxyUrl = euWarp.proxy_url || `socks5h://127.0.0.1:${euWarp.proxy_port || 40000}`;
+            const warpBox = mk('div', { style: 'background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:10px;padding:14px;margin-top:16px;' });
+            const warpHead = mk('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;' });
+            warpHead.append(
+                mk('h6', { style: 'font-weight:700;margin:0;' }, '6. Cloudflare WARP Proxy (Private Outbound Routing)'),
+                mk('span', { class: `uniselv-badge ${euWarpOk ? 'badge-normal' : 'badge-warning'}` },
+                    euWarpOk ? 'ACTIVE & PERMITTED' : (!euWarpInstalled ? 'NOT INSTALLED' : (euWarp.globally_enabled ? 'DISABLED BY ADMIN' : 'GLOBALLY DISABLED'))
+                )
+            );
+            warpBox.append(warpHead);
+            warpBox.append(mk('p', { style: 'margin:0 0 12px 0;font-size:0.82rem;color: var(--uniselv-text-muted);' },
+                'UID-isolated Cloudflare WARP Local SOCKS5 Proxy for routing outbound API requests, scrapers, and Headless Chrome traffic through Cloudflare WARP without needing a VPS.'
+            ));
+
+            const warpGrid = mk('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;margin-bottom:14px;' });
+            const w1 = mk('div', { style: 'background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:12px;' });
+            w1.append(
+                mk('div', { style: 'font-size:0.75rem;color: var(--uniselv-text-muted);font-weight:600;text-transform:uppercase;' }, 'Daemon & Tier'),
+                mk('div', { style: 'font-size:0.95rem;font-weight:700;color: var(--uniselv-text-main);margin:4px 0;' }, euWarp.account_type || 'Free WARP'),
+                mk('div', { style: 'font-size:0.75rem;color: var(--uniselv-text-muted);' }, euWarp.connected ? 'Tunnel Connected' : (euWarpInstalled ? 'Daemon Standby' : 'Not Installed'))
+            );
+            const w2 = mk('div', { style: 'background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:12px;' });
+            w2.append(
+                mk('div', { style: 'font-size:0.75rem;color: var(--uniselv-text-muted);font-weight:600;text-transform:uppercase;' }, 'SOCKS5 Endpoint'),
+                mk('div', { style: 'font-size:0.92rem;font-weight:700;color:#ea580c;font-family:monospace;margin:4px 0;' }, warpProxyUrl),
+                mk('div', { style: 'font-size:0.75rem;color: var(--uniselv-text-muted);' }, 'socks5h:// resolves DNS via WARP')
+            );
+            const w3 = mk('div', { style: 'background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:12px;' });
+            w3.append(
+                mk('div', { style: 'font-size:0.75rem;color: var(--uniselv-text-muted);font-weight:600;text-transform:uppercase;' }, 'Isolation Policy'),
+                mk('div', { style: 'font-size:0.95rem;font-weight:700;color: var(--uniselv-text-main);margin:4px 0;' }, 'UID Firewall Enforced'),
+                mk('div', { style: 'font-size:0.75rem;color: var(--uniselv-text-muted);' }, 'Zero impact on site routing')
+            );
+            warpGrid.append(w1, w2, w3);
+            warpBox.append(warpGrid);
+
+            const warpToolbarEu = mk('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center;background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:10px 12px;margin-bottom:10px;' });
+            warpToolbarEu.append(this._mkCodeCopyBox(`WARP_PROXY_URL=${warpProxyUrl}`, 'Copy .env'));
+            const bEuWarpTest = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, '🧪 Run WARP Proxy Test');
+            bEuWarpTest.onclick = () => this.runEnduserWarpTest(bEuWarpTest);
+            bEuWarpTest.disabled = !euWarpOk;
+            const bEuWarpRefresh = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button' }, '🔄 Refresh Status');
+            bEuWarpRefresh.onclick = () => this.loadEnduserServices();
+            warpToolbarEu.append(bEuWarpTest, bEuWarpRefresh);
+            warpBox.append(warpToolbarEu);
+
+            const euWarpTestOut = mk('div', { id: 'eu-warp-test-output', style: 'margin-bottom:10px;' });
+            warpBox.append(euWarpTestOut);
+
+            const wImpl = (d.implementation_data || {}).warp || {};
+            const wSnipDet = mk('details', { style: 'background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:8px 12px;' });
+            wSnipDet.append(mk('summary', { style: 'cursor:pointer;font-size:0.82rem;font-weight:600;color: var(--uniselv-text-muted);' }, 'Integration Code Snippets (Laravel, PHP cURL, Node.js, Puppeteer/Chrome, Python)'));
+            const wSnipBody = mk('div', { style: 'margin-top:10px;' });
+            wSnipBody.append(
+                mk('div', { style: 'font-weight:700;font-size:0.79rem;margin-bottom:4px;' }, '1. Laravel Http Client (.env + Http::withOptions)'),
+                this._mkCodeCopyBox(wImpl.laravel_snippet || '', 'Copy Laravel Snippet'),
+                mk('div', { style: 'font-weight:700;font-size:0.79rem;margin:10px 0 4px 0;' }, '2. Native PHP (cURL SOCKS5_HOSTNAME)'),
+                this._mkCodeCopyBox(wImpl.curl_snippet || '', 'Copy PHP cURL Snippet'),
+                mk('div', { style: 'font-weight:700;font-size:0.79rem;margin:10px 0 4px 0;' }, '3. Node.js / Axios (socks-proxy-agent)'),
+                this._mkCodeCopyBox(wImpl.node_snippet || '', 'Copy Node.js Snippet'),
+                mk('div', { style: 'font-weight:700;font-size:0.79rem;margin:10px 0 4px 0;' }, '4. Puppeteer / Headless Chrome via WARP'),
+                this._mkCodeCopyBox(wImpl.chrome_snippet || '', 'Copy Chrome+WARP Snippet'),
+                mk('div', { style: 'font-weight:700;font-size:0.79rem;margin:10px 0 4px 0;' }, '5. Python (requests[socks])'),
+                this._mkCodeCopyBox(wImpl.python_snippet || '', 'Copy Python Snippet')
+            );
+            wSnipDet.append(wSnipBody);
+            warpBox.append(wSnipDet);
+            host.append(warpBox);
         }, { timeoutMs: 20000 });
     },
 
@@ -6929,6 +7230,386 @@ const UniselvResMan = {
                 this.loadEnduserServices();
             }
         }, { timeoutMs: 25000 });
+    },
+
+    installWarpEngine: function() {
+        if (!confirm('Install Cloudflare WARP (cloudflare-warp) in safe Local Proxy mode on this server?')) return;
+        UniselvNotify.info('Installing Cloudflare WARP via official APT repository...');
+        this.callApi('install_warp_engine', {}, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'WARP installation failed');
+            else {
+                UniselvNotify.success('Cloudflare WARP Proxy installed and isolated successfully!');
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 180000 });
+    },
+
+    uninstallWarpEngine: function() {
+        if (!confirm('Disconnect WARP, remove nftables rules, and purge cloudflare-warp from this server?')) return;
+        UniselvNotify.info('Purging Cloudflare WARP from server...');
+        this.callApi('uninstall_warp_engine', {}, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'WARP uninstallation failed');
+            else {
+                UniselvNotify.success('Cloudflare WARP uninstalled successfully.');
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 180000 });
+    },
+
+    toggleWarpGlobal: function(enabled) {
+        const msg = enabled ? 'Enable Cloudflare WARP Proxy globally for permitted accounts?' : 'Disable Cloudflare WARP Proxy globally? (Stops warp-svc and blocks proxy port)';
+        if (!confirm(msg)) {
+            this.loadPlatformAdmin();
+            return;
+        }
+        this.callApi('set_warp_global_toggle', { enabled: enabled ? '1' : '0' }, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'Failed updating WARP global state');
+            else {
+                UniselvNotify.success(`Cloudflare WARP Proxy ${enabled ? 'enabled' : 'disabled'} globally.`);
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 35000 });
+    },
+
+    saveWarpSettings: function() {
+        const portEl = document.getElementById('plt-warp-proxy-port');
+        const licEl = document.getElementById('plt-warp-license-key');
+        const proxyPort = portEl ? portEl.value.trim() : '40000';
+        const licenseKey = licEl ? licEl.value.trim() : '';
+        this.callApi('save_warp_settings', { proxy_port: proxyPort, license_key: licenseKey, reset_license: '0' }, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'Failed saving WARP settings');
+            else {
+                if (licEl) licEl.value = '';
+                UniselvNotify.success(`WARP Proxy settings saved (127.0.0.1:${d.proxy_port || proxyPort}).`);
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 35000 });
+    },
+
+    revertWarpToFree: function() {
+        if (!confirm('Revert WARP+ license back to Free WARP registration?')) return;
+        const portEl = document.getElementById('plt-warp-proxy-port');
+        const proxyPort = portEl ? portEl.value.trim() : '40000';
+        this.callApi('save_warp_settings', { proxy_port: proxyPort, license_key: '', reset_license: '1' }, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'Failed reverting WARP registration');
+            else {
+                UniselvNotify.success('Reverted Cloudflare WARP registration to Free tier.');
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 35000 });
+    },
+
+    syncWarpPermissions: function() {
+        UniselvNotify.info('Syncing nftables UID firewall and uniselv-warp group...');
+        this.callApi('sync_warp_permissions', {}, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'Failed syncing WARP firewall permissions');
+            else {
+                UniselvNotify.success(`Synchronized WARP UID firewall across ${d.synced_count || 0} accounts.`);
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 30000 });
+    },
+
+    testAdminWarp: function(btn) {
+        const outBox = document.getElementById('plt-warp-test-output');
+        const origText = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Testing WARP...';
+        }
+        if (outBox) {
+            outBox.innerHTML = '<div style="padding:10px 12px;background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:8px;font-size:0.8rem;color: var(--uniselv-text-muted);">Testing Cloudflare WARP SOCKS5 proxy trace as root...</div>';
+        }
+        this.callApi('run_admin_warp_test', { username: 'root' }, (err, res) => {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = origText || 'Run Smoke Test';
+            }
+            const d = res?.data || res;
+            if (!outBox) return;
+            outBox.replaceChildren();
+            const mk = this._mkEl.bind(this);
+            const ok = Boolean(d?.success);
+            const card = mk('div', { class: `uniselv-alert-box ${ok ? 'alert-success' : 'alert-danger'}` });
+            card.append(
+                mk('div', { style: 'font-weight:700;margin-bottom:4px;' }, `Cloudflare WARP Proxy Test — ${ok ? 'PASSED' : 'FAILED'} (${d?.duration_sec || 0}s)`),
+                mk('pre', { style: 'background:#0f172a;color:#f8fafc;padding:8px;border-radius:6px;font-size:0.75rem;max-height:120px;overflow:auto;margin:0;' }, d?.output_snippet || d?.error || 'No output')
+            );
+            outBox.append(card);
+            if (ok) UniselvNotify.success(`WARP Proxy active (warp=${d?.warp_state || 'on'}, IP ${d?.exit_ip || '-'})`);
+            else UniselvNotify.error(`WARP test failed: ${d?.error || 'see output'}`);
+        }, { timeoutMs: 30000 });
+    },
+
+    _renderWarpCsfCheckResult: function(outBox, d) {
+        if (!outBox || !d) return;
+        const mk = this._mkEl.bind(this);
+        outBox.replaceChildren();
+        const ok = Boolean(d?.success);
+        const box = mk('div', { class: `uniselv-alert-box ${ok ? 'alert-success' : 'alert-danger'}` });
+        box.append(mk('div', { style: 'font-weight:700;margin-bottom:6px;' }, `CSF & WARP Connectivity Check — ${ok ? 'PASSED' : 'ATTENTION NEEDED'}`));
+        const steps = d?.steps || [];
+        if (steps.length) {
+            const ul = mk('ul', { class: 'uniselv-step-list', style: 'margin:0 0 6px 0;' });
+            steps.forEach(s => {
+                const li = mk('li', { class: 'uniselv-step-item' });
+                li.append(
+                    mk('span', { class: s.passed ? 'uniselv-step-icon-ok' : 'uniselv-step-icon-fail' }, s.passed ? '✓' : '✕'),
+                    mk('span', {}, `${s.label}: `, mk('span', { style: 'color: var(--uniselv-text-muted);' }, s.detail || ''))
+                );
+                ul.append(li);
+            });
+            box.append(ul);
+        }
+        if (!ok && d?.csf_egress?.egress_blocked) {
+            box.append(mk('div', { style: 'font-size:0.79rem;margin-top:4px;' }, d.error || 'Update CSF UDP_OUT / UDP6_OUT in Webuzo CSF UI and restart csf+lfd.'));
+        }
+        outBox.append(box);
+    },
+
+    testWarpCsfAndConnect: function(btn) {
+        const outBox = document.getElementById('plt-warp-test-output');
+        const origText = btn ? btn.textContent : '';
+        this._lastWarpCsfCheck = null;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Checking CSF & WARP...';
+        }
+        if (outBox) {
+            outBox.innerHTML = '<div style="padding:10px 12px;background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:8px;font-size:0.8rem;color: var(--uniselv-text-muted);">Checking CSF outbound UDP ports, reconnecting WARP tunnel, and running live trace...</div>';
+        }
+        this.callApi('test_warp_csf_and_connect', {}, (err, res) => {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = origText || 'CSF + Tunnel Check';
+            }
+            const d = res?.data || res;
+            this._lastWarpCsfCheck = d || null;
+            this._renderWarpCsfCheckResult(document.getElementById('plt-warp-test-output'), d);
+            const ok = Boolean(d?.success);
+            if (ok) {
+                UniselvNotify.success('CSF egress and WARP proxy tunnel verified working!');
+                setTimeout(() => this.loadPlatformAdmin(), 400);
+            } else {
+                UniselvNotify.error(d?.error || 'CSF/WARP check failed — see details below.');
+            }
+        }, { timeoutMs: 45000 });
+    },
+
+    renderPortInventoryBox: function(mount, inv) {
+        if (!mount) return;
+        const mk = this._mkEl.bind(this);
+        mount.replaceChildren();
+        const data = inv || {};
+        const summary = data.summary || {};
+        const livePorts = data.live_ports || [];
+        const pluginPorts = data.plugin_ports || [];
+        const conflicts = data.conflicts || [];
+
+        const box = mk('div', { style: 'background: var(--uniselv-bg-card);border: 1px solid var(--uniselv-border);border-radius:8px;padding:12px;' });
+        const head = mk('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;' });
+        const badges = mk('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;' });
+        badges.append(
+            mk('span', { class: 'uniselv-badge badge-outline' }, `Live Host Ports: ${summary.total_live_ports ?? livePorts.length}`),
+            mk('span', { class: 'uniselv-badge badge-outline' }, `Plugin Reserved: ${summary.plugin_managed_ports ?? pluginPorts.length}`),
+            mk('span', { class: 'uniselv-badge badge-outline' }, `Webuzo Panel: ${summary.webuzo_ports ?? 0}`),
+            mk('span', { class: `uniselv-badge ${conflicts.length ? 'badge-critical' : 'badge-normal'}` },
+                conflicts.length ? `CONFLICTS: ${conflicts.length}` : '0 Conflicts'
+            )
+        );
+        const rescanBtn = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button', id: 'plt-rescan-ports-btn' }, '🔄 Rescan Server Ports');
+        rescanBtn.onclick = () => this.refreshPortInventory(rescanBtn);
+        badges.append(rescanBtn);
+        head.append(
+            mk('div', { style: 'font-weight:700;font-size:0.86rem;color: var(--uniselv-text-main);' }, '3B. Dynamic Server & Plugin Port Inventory (Conflict Prevention)'),
+            badges
+        );
+        box.append(head);
+
+        if (conflicts.length) {
+            const cAlert = mk('div', { class: 'uniselv-alert-box alert-danger', style: 'margin-bottom:10px;font-size:0.81rem;' });
+            cAlert.append(mk('strong', {}, 'Port Conflicts Detected: '), conflicts.map(c => `Port ${c.port} (${c.plugin_label} vs ${c.live_process})`).join('; '));
+            box.append(cAlert);
+        }
+
+        // Build unified list: all live listening ports + idle plugin-reserved ports not currently listening
+        const livePortSet = new Set(livePorts.map(x => Number(x.port)));
+        const rowsData = livePorts.map(lp => ({
+            port: lp.port,
+            proto: (lp.protocols || []).join(', ') || 'tcp',
+            addr: (lp.addresses || []).join(', ') || '*',
+            proc: lp.pid ? `${lp.process} (PID ${lp.pid})` : (lp.process || '-'),
+            cat: lp.category || 'Other Service',
+            plugin: lp.plugin_label || '-',
+            status: lp.conflict ? 'CONFLICT' : 'LISTENING',
+            isPlugin: Boolean(lp.managed_by_plugin),
+            isWebuzoOrSys: ['Webuzo Panel', 'Web Server', 'Database / Cache', 'Mail / DNS', 'System / SSH'].includes(lp.category),
+        }));
+        pluginPorts.forEach(pp => {
+            if (!livePortSet.has(Number(pp.port))) {
+                rowsData.push({
+                    port: pp.port,
+                    proto: 'tcp (reserved)',
+                    addr: '127.0.0.1',
+                    proc: pp.installed === false ? 'Not installed' : 'Idle / On-demand',
+                    cat: 'UNISELV Plugin',
+                    plugin: `${pp.owner} · ${pp.service} (${pp.range})`,
+                    status: pp.conflict ? 'CONFLICT' : 'RESERVED',
+                    isPlugin: true,
+                    isWebuzoOrSys: false,
+                });
+            }
+        });
+        rowsData.sort((a, b) => Number(a.port) - Number(b.port));
+
+        const filterRow = mk('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;' });
+        const qIn = mk('input', { type: 'text', placeholder: '🔍 Filter port, process, category, account...', class: 'uniselv-form-input', style: 'max-width:260px;font-size:0.78rem;padding:4px 10px;height:28px;' });
+        const fAll = mk('button', { class: 'uniselv-btn btn-sm btn-primary', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `All (${rowsData.length})`);
+        const fPlugin = mk('button', { class: 'uniselv-btn btn-sm btn-outline', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `Plugin (${rowsData.filter(r => r.isPlugin).length})`);
+        const fSys = mk('button', { class: 'uniselv-btn btn-sm btn-outline', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `Webuzo & VPS (${rowsData.filter(r => r.isWebuzoOrSys).length})`);
+        const fConf = mk('button', { class: 'uniselv-btn btn-sm btn-outline', type: 'button', style: 'font-size:0.72rem;padding:3px 8px;' }, `Conflicts (${conflicts.length})`);
+        filterRow.append(qIn, fAll, fPlugin, fSys, fConf);
+        box.append(filterRow);
+
+        const wrap = mk('div', { class: 'uniselv-table-wrap', style: 'max-height:320px;overflow-y:auto;' });
+        const tbl = mk('table', { class: 'uniselv-table' });
+        const th = tbl.createTHead().insertRow();
+        ['Port', 'Protocol', 'Bind Address', 'Process / PID', 'Category', 'Plugin Assignment', 'Status'].forEach(c => th.append(mk('th', {}, c)));
+        const tb = tbl.createTBody();
+
+        let curMode = 'all';
+        const applyFilter = () => {
+            const q = qIn.value.toLowerCase().trim();
+            tb.querySelectorAll('tr').forEach(tr => {
+                const hay = tr.dataset.hay || '';
+                const matchQ = !q || hay.includes(q);
+                let matchMode = true;
+                if (curMode === 'plugin') matchMode = tr.dataset.plugin === '1';
+                else if (curMode === 'sys') matchMode = tr.dataset.sys === '1';
+                else if (curMode === 'conf') matchMode = tr.dataset.conf === '1';
+                tr.style.display = (matchQ && matchMode) ? '' : 'none';
+            });
+        };
+        qIn.oninput = applyFilter;
+        const setBtnActive = (activeBtn) => {
+            [fAll, fPlugin, fSys, fConf].forEach(b => { b.className = b === activeBtn ? 'uniselv-btn btn-sm btn-primary' : 'uniselv-btn btn-sm btn-outline'; });
+        };
+        fAll.onclick = () => { curMode = 'all'; setBtnActive(fAll); applyFilter(); };
+        fPlugin.onclick = () => { curMode = 'plugin'; setBtnActive(fPlugin); applyFilter(); };
+        fSys.onclick = () => { curMode = 'sys'; setBtnActive(fSys); applyFilter(); };
+        fConf.onclick = () => { curMode = 'conf'; setBtnActive(fConf); applyFilter(); };
+
+        rowsData.forEach(r => {
+            const tr = tb.insertRow();
+            tr.dataset.hay = `${r.port} ${r.proto} ${r.addr} ${r.proc} ${r.cat} ${r.plugin} ${r.status}`.toLowerCase();
+            tr.dataset.plugin = r.isPlugin ? '1' : '0';
+            tr.dataset.sys = r.isWebuzoOrSys ? '1' : '0';
+            tr.dataset.conf = r.status === 'CONFLICT' ? '1' : '0';
+            const stBadge = mk('span', { class: `uniselv-badge ${r.status === 'CONFLICT' ? 'badge-critical' : (r.status === 'LISTENING' ? 'badge-normal' : 'badge-outline')}` }, r.status);
+            [r.port, r.proto, r.addr, r.proc, r.cat, r.plugin, stBadge].forEach(v => {
+                const td = tr.insertCell();
+                if (v instanceof Node) td.append(v);
+                else td.textContent = String(v ?? '-');
+            });
+        });
+        wrap.append(tbl);
+        box.append(wrap);
+        mount.append(box);
+    },
+
+    refreshPortInventory: function(btn) {
+        const origText = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Scanning...';
+        }
+        this.callApi('get_server_port_inventory', {}, (err, res) => {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = origText || '🔄 Rescan Server Ports';
+            }
+            const d = res?.data || res;
+            if (err || !d?.success) {
+                UniselvNotify.error(err || d?.error || 'Failed scanning server ports');
+                return;
+            }
+            const mount = document.getElementById('plt-port-inventory-box');
+            if (mount) this.renderPortInventoryBox(mount, d);
+            UniselvNotify.success(`Port scan updated: ${d.summary?.total_live_ports ?? 0} live host port(s), ${d.summary?.conflict_count ?? 0} conflict(s).`);
+        }, { timeoutMs: 25000 });
+    },
+
+    toggleUserWarpPermission: function(username, granted) {
+        const permsMap = {};
+        permsMap[username] = granted ? 1 : 0;
+        this.callApi('save_user_warp_permissions', { permissions: JSON.stringify(permsMap) }, (err, res) => {
+            const d = res?.data || res;
+            if (err || !d?.success) UniselvNotify.error(err || d?.error || 'Failed updating user WARP permission');
+            else {
+                UniselvNotify.success(`WARP Proxy ${granted ? 'granted' : 'revoked'} for ${username}.`);
+                this.loadPlatformAdmin();
+            }
+        }, { timeoutMs: 25000 });
+    },
+
+    bulkUserWarpPermissions: function(grantAll) {
+        const msg = grantAll ? 'Grant Cloudflare WARP Proxy access to ALL hosting accounts?' : 'Revoke Cloudflare WARP Proxy access from ALL hosting accounts?';
+        if (!confirm(msg)) return;
+        this.callApi('get_warp_status', {}, (wErr, wRes) => {
+            const wd = wRes?.data || wRes;
+            const matrix = wd?.user_matrix || [];
+            const permsMap = {};
+            matrix.forEach(row => { permsMap[row.username] = grantAll ? 1 : 0; });
+            this.callApi('save_user_warp_permissions', { permissions: JSON.stringify(permsMap) }, (err, res) => {
+                const rd = res?.data || res;
+                if (err || !rd?.success) UniselvNotify.error(err || rd?.error || 'Failed bulk updating WARP permissions');
+                else {
+                    UniselvNotify.success(`Updated WARP permissions for ${Object.keys(permsMap).length} accounts.`);
+                    this.loadPlatformAdmin();
+                }
+            }, { timeoutMs: 35000 });
+        });
+    },
+
+    runEnduserWarpTest: function(btn) {
+        const outBoxes = [
+            document.getElementById('eu-warp-test-output'),
+            document.getElementById('eu-warp-test-output-dash')
+        ].filter(Boolean);
+        const origText = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Testing WARP...';
+        }
+        outBoxes.forEach(outBox => {
+            outBox.innerHTML = '<div style="padding:10px 12px;background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:8px;font-size:0.8rem;color: var(--uniselv-text-muted);">Testing Cloudflare WARP SOCKS5 proxy under your account UID...</div>';
+        });
+        this.callApi('enduser_warp_test', {}, (err, res) => {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = origText || '🧪 Run WARP Proxy Test';
+            }
+            const d = res?.data || res;
+            const mk = this._mkEl.bind(this);
+            const ok = Boolean(d?.success);
+            outBoxes.forEach(outBox => {
+                outBox.replaceChildren();
+                const card = mk('div', { class: `uniselv-alert-box ${ok ? 'alert-success' : 'alert-danger'}` });
+                card.append(
+                    mk('div', { style: 'font-weight:700;margin-bottom:4px;' }, `WARP Proxy Test — ${ok ? 'PASSED' : 'FAILED'} (${d?.duration_sec || 0}s)`),
+                    mk('pre', { style: 'background:#0f172a;color:#f8fafc;padding:8px;border-radius:6px;font-size:0.75rem;max-height:120px;overflow:auto;margin:0;' }, d?.output_snippet || d?.error || 'No output')
+                );
+                outBox.append(card);
+            });
+            if (ok) UniselvNotify.success(`WARP Proxy verified (warp=${d?.warp_state || 'on'}, IP ${d?.exit_ip || '-'})`);
+            else UniselvNotify.error(`WARP test failed: ${d?.error || 'Permission or daemon error'}`);
+        }, { timeoutMs: 30000 });
     },
 
     scanEnduserLogs: function() {

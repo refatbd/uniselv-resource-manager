@@ -116,6 +116,13 @@ class AgentDaemon:
             print(f"[Agent Chrome Self-Heal Init Error] {e}", file=sys.stderr)
 
         try:
+            warp_heal = platform_manager.reconcile_warp_permissions(self.collector, self.db_path)
+            if warp_heal and warp_heal.get('repaired'):
+                print(f"[Agent WARP Self-Heal Init] {json.dumps(warp_heal)}", file=sys.stderr)
+        except Exception as e:
+            print(f"[Agent WARP Self-Heal Init Error] {e}", file=sys.stderr)
+
+        try:
             if getattr(self.collector, 'circuit_breaker_active', False):
                 print(f"[Agent Startup] Circuit breaker active with {len(self.collector.circuit_breaker_throttled_users)} throttled users. Checking load...", file=sys.stderr)
                 load1, _, _ = os.getloadavg()
@@ -215,6 +222,12 @@ class AgentDaemon:
                             print(f"[Agent Chrome Self-Heal] {json.dumps(chr_heal)}", file=sys.stderr)
                     except Exception as e:
                         print(f"[Agent Chrome Check Error] {e}", file=sys.stderr)
+                    try:
+                        warp_heal = platform_manager.reconcile_warp_permissions(self.collector, self.db_path)
+                        if warp_heal and warp_heal.get('repaired'):
+                            print(f"[Agent WARP Self-Heal] {json.dumps(warp_heal)}", file=sys.stderr)
+                    except Exception as e:
+                        print(f"[Agent WARP Check Error] {e}", file=sys.stderr)
                     last_drift_check = time.time()
 
                 # 5. Check background scheduled reports & Redis self-healing every 60s

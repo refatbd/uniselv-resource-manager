@@ -498,7 +498,7 @@ class IpcRequestHandler:
                     'get_enduser_openswoole', 'get_enduser_platform_services', 'save_laravel_service',
                     'control_laravel_service', 'sync_laravel_workers', 'enduser_redis_action', 'scan_app_logs', 'truncate_app_log',
                     'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
-                    'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_service_test'}
+                    'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'enduser_service_test'}
                 reseller_admin = {'get_admin_accounts', 'get_admin_account_detail', 'set_temporary_override', 'cancel_temporary_override', 'get_audit_log', 'get_admin_audit_limits', 'audit_limits'}
                 if action not in reseller_common | reseller_admin:
                     return {'error': 'Forbidden: Server-wide action requires root', 'status_code': 403}
@@ -570,6 +570,8 @@ class IpcRequestHandler:
                 return platform_manager.run_user_chrome_test(target_user, self.db_path, is_admin=False)
             elif action == 'enduser_chrome_kill':
                 return platform_manager.kill_user_chrome_processes(target_user, self.collector, self.db_path)
+            elif action == 'enduser_warp_test':
+                return platform_manager.run_user_warp_test(target_user, self.db_path, is_admin=False)
             elif action == 'enduser_service_test':
                 srv = str(params.get('service') or 'all').strip().lower()
                 return platform_manager.run_enduser_service_test(self.collector, self.db_path, target_user, srv, params)
@@ -750,6 +752,44 @@ class IpcRequestHandler:
                     except Exception:
                         perms_map = {}
                 return platform_manager.save_user_chrome_permissions(self.collector, self.db_path, user, perms_map)
+            elif action == 'get_warp_status':
+                return platform_manager.get_warp_engine_status(self.collector, self.db_path)
+            elif action == 'install_warp_engine':
+                return platform_manager.install_warp_engine(self.collector, self.db_path, actor=user)
+            elif action == 'uninstall_warp_engine':
+                return platform_manager.uninstall_warp_engine(self.collector, self.db_path, actor=user)
+            elif action == 'set_warp_global_toggle':
+                raw_en = params.get('enabled', True)
+                en = False if raw_en is False else (str(raw_en).strip().lower() not in ('0', 'false', 'off', 'no', ''))
+                return platform_manager.set_warp_global_toggle(self.collector, self.db_path, actor=user, enabled=en)
+            elif action == 'save_warp_settings':
+                raw_rl = params.get('reset_license', False)
+                reset_lic = True if raw_rl is True else (str(raw_rl).strip().lower() in ('1', 'true', 'yes', 'on'))
+                return platform_manager.save_warp_settings(
+                    self.collector,
+                    self.db_path,
+                    actor=user,
+                    proxy_port=params.get('proxy_port', 40000),
+                    license_key=str(params.get('license_key') or ''),
+                    reset_license=reset_lic,
+                )
+            elif action == 'sync_warp_permissions':
+                return platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
+            elif action == 'run_admin_warp_test':
+                target_u = str(params.get('username') or 'root').strip()
+                return platform_manager.run_user_warp_test(target_u, self.db_path, is_admin=True)
+            elif action == 'save_user_warp_permissions':
+                perms_map = params.get('permissions') or {}
+                if isinstance(perms_map, str):
+                    try:
+                        perms_map = json.loads(perms_map)
+                    except Exception:
+                        perms_map = {}
+                return platform_manager.save_user_warp_permissions(self.collector, self.db_path, user, perms_map)
+            elif action == 'test_warp_csf_and_connect':
+                return platform_manager.recheck_warp_csf_and_connect(self.collector, self.db_path, actor=user)
+            elif action == 'get_server_port_inventory':
+                return platform_manager.get_server_port_inventory(self.collector, self.db_path)
             else:
                 return {'error': f'Unknown action: {action}'}
         except Exception as e:
@@ -1325,6 +1365,7 @@ class IpcRequestHandler:
                 'upgrade_recommendation': self.get_account_upgrade_recommendations(username),
                 'optimization_guidance': self.get_account_optimization_guidance(username),
                 'chrome': platform_manager.get_user_chrome_info(self.collector, self.db_path, username),
+                'warp': platform_manager.get_user_warp_info(self.collector, self.db_path, username),
             } if include_diagnostics else {}),
         }
 
@@ -2276,6 +2317,8 @@ class IpcRequestHandler:
 
         if permission in platform_manager.PLATFORM_PERMISSION_KEYS:
             platform_manager.enforce_platform_permissions(self.collector, self.db_path, target_user=username)
+            if permission == 'platform_warp':
+                platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
         return {
             'status': 'success',
             'username': username,
@@ -2315,6 +2358,8 @@ class IpcRequestHandler:
 
         if permission in platform_manager.PLATFORM_PERMISSION_KEYS:
             platform_manager.enforce_platform_permissions(self.collector, self.db_path)
+            if permission == 'platform_warp':
+                platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
         return {
             'status': 'success',
             'role': role,
@@ -4712,6 +4757,7 @@ class IpcRequestHandler:
             'logs': logs,
             'runtimes': own_rt,
             'chrome': platform_manager.get_user_chrome_info(self.collector, self.db_path, target_user),
+            'warp': platform_manager.get_user_warp_info(self.collector, self.db_path, target_user),
             'supervisor': supervisor_st,
             'openswoole': osw_st,
             'implementation_data': impl_data,

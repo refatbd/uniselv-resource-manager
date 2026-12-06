@@ -225,12 +225,15 @@ The **Help & About** tab provides an integrated administrative runbook accessibl
 
 ---
 
-## 14. Modern 8-Services Governance & Platform Operations (Platform & Laravel Tab)
+## 14. Modern 9-Services Governance & Platform Operations (Platform & Laravel Tab)
 
 The **Platform & Laravel** tab centralizes multi-tenant governance across all modern backend services:
 1. **OS Build Preflight Toolchain:** 1-Click health verification and background package installation for `gcc`, `g++`, `make`, `autoconf`, `curl`, `tar`, `unzip`, `git`, `systemd-run`, `composer`, `supervisord`, and `redis-cli`, allowing administrators to bootstrap any fresh Ubuntu VPS without manual SSH commands.
 2. **Chrome Browser Engine Governance:** Full lifecycle control of headless Google Chrome rendering, enforced by the `uniselv-chrome` (0750) Unix group and granular per-tenant grant/revoke toggles.
-3. **Laravel Stack & Supervisor Lifecycle:** Capability management covering Supervisor daemons, Queue Workers (`queue:work`), Laravel Horizon, Laravel Reverb (WebSockets), and Laravel Scheduler with tenant-level process isolation inside `golden-<uid>.slice`.
-4. **Redis ACL Tenant Isolation & Port Registry:** Multi-tenant namespace enforcement (`u_<username>` prefix locked to `<username>:*`), eliminating unauthorized cross-tenant key access while automatically assigning non-colliding port allocations across `20000-59990`.
+3. **Cloudflare WARP Local SOCKS5 Proxy Governance (`1C`):** Installs and governs `cloudflare-warp` strictly in local SOCKS5 proxy mode (`127.0.0.1:40000` default, configurable `1024..65535`) with zero changes to the server default route (`ens3`). Enforces `/usr/bin/warp-cli` (`0750 root:root`) + `/run/cloudflare-warp` restrictions, kernel `nftables` `table inet uniselv_warp` per-UID isolation, global enable/disable switch, optional Consumer WARP+ license activation / **Revert to Free WARP**, per-account / plan-default permissions, and 5-minute `reconcile_warp_permissions()` drift self-healing.
+4. **CSF Egress Detection, Webuzo CSF UI Guidance & Live Tunnel Check (`1C`):** Automatically checks `/etc/csf/csf.conf` (`TESTING="0"`) for outbound WARP UDP ports (`443,2408,4443,8095,8443` in `UDP_OUT` and `UDP6_OUT`). If blocked on a new server, `1C` highlights the missing ports with exact **Webuzo Admin → ConfigServer Security & Firewall (CSF) → Firewall Configuration** steps (`Change` → `Restart csf+lfd`), and provides **CSF + Tunnel Check** (`Re-check CSF & Test WARP`) to run a 3-step live verification (`CSF Outbound UDP Ports`, `WARP Daemon & Proxy Tunnel`, and `Live Cloudflare Trace warp=on`).
+5. **Laravel Stack & Supervisor Lifecycle:** Capability management covering Supervisor daemons, Queue Workers (`queue:work`), Laravel Horizon, Laravel Reverb (WebSockets), Laravel Scheduler, and OpenSwoole/RoadRunner with tenant-level process isolation inside `golden-<uid>.slice`.
+6. **Redis ACL Tenant Isolation, Port Registry & Dynamic Host Port Inventory (`3B`):** Multi-tenant namespace enforcement (`u_<username>` prefix locked to `<username>:*`) alongside a live **Dynamic Server & Plugin Port Inventory** powered by `ss -H -tulnp`. Section `3B` displays all live host listening ports (Webuzo Panel, web servers, databases, mail, SSH) alongside plugin-reserved allocations, provides instant search, category filters (`All`, `Plugin`, `Webuzo & VPS`, `Conflicts`), **Rescan Server Ports**, and automatically skips live-bound host ports during account/WARP port assignment.
+
 
 

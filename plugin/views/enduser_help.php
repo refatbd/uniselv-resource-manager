@@ -4,7 +4,7 @@
  * Role-specific, searchable, responsive documentation tailored for Webuzo hosting customers.
  */
 $uniselvEuInfo = @json_decode(@file_get_contents(__DIR__ . '/../info.json'), true) ?: [];
-$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.6.2'), ENT_QUOTES, 'UTF-8');
+$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.6.3'), ENT_QUOTES, 'UTF-8');
 $uniselvEuPhp = [];
 foreach ((array)@glob('/usr/local/apps/php*/bin/php') as $_euPhpBin) {
     if (preg_match('#/apps/(php\d{2,3})/bin/php$#', (string)$_euPhpBin, $_euM) && @is_executable($_euPhpBin)) {
@@ -36,7 +36,7 @@ sort($uniselvEuPhp);
     <!-- Category Filter Navigation Pills -->
     <div class="uniselv-help-cats">
         <button class="uniselv-cat-btn active" data-cat="all" onclick="UniselvResMan.setHelpCategory('all')">All Documentation</button>
-        <button class="uniselv-cat-btn" data-cat="stack-suite" onclick="UniselvResMan.setHelpCategory('stack-suite')">🚀 8 Services Developer Guide</button>
+        <button class="uniselv-cat-btn" data-cat="stack-suite" onclick="UniselvResMan.setHelpCategory('stack-suite')">🚀 9 Services Developer Guide</button>
         <button class="uniselv-cat-btn" data-cat="quickstart" onclick="UniselvResMan.setHelpCategory('quickstart')">Getting Started</button>
         <button class="uniselv-cat-btn" data-cat="laravel" onclick="UniselvResMan.setHelpCategory('laravel')">Laravel &amp; App Blueprint</button>
         <button class="uniselv-cat-btn" data-cat="features" onclick="UniselvResMan.setHelpCategory('features')">Features & Tools</button>
@@ -53,7 +53,7 @@ sort($uniselvEuPhp);
 
         <!-- 1. REDIS GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-redis" style="border-top: 3px solid #ef4444;">
-            <span class="uniselv-help-badge" style="background:#fef2f2;color:#dc2626;border:1px solid #fee2e2;">Stack Guide 1 / 8</span>
+            <span class="uniselv-help-badge" style="background:#fef2f2;color:#dc2626;border:1px solid #fee2e2;">Stack Guide 1 / 9</span>
             <h4 class="uniselv-help-card-title">1. Redis Caching, Session &amp; Key-Prefix Isolation Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Redis is an ultra-fast in-memory key-value data store. Offloading application caching, sessions, and queue backends to Redis improves response times by up to 3x compared to MySQL or filesystem storage. UNISELV enforces dedicated ACL credentials and key-prefix isolation per account, preventing cross-tenant access and ensuring complete data isolation.</p>
@@ -104,7 +104,7 @@ $visitors = Redis::get('daily_visitors');</code></pre>
 
         <!-- 2. SUPERVISOR GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-supervisor" style="border-top: 3px solid #8b5cf6;">
-            <span class="uniselv-help-badge" style="background:#f5f3ff;color:#7c3aed;border:1px solid #ede9fe;">Stack Guide 2 / 8</span>
+            <span class="uniselv-help-badge" style="background:#f5f3ff;color:#7c3aed;border:1px solid #ede9fe;">Stack Guide 2 / 9</span>
             <h4 class="uniselv-help-card-title">2. Supervisor Process Manager (Non-Root User Scoped) Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Supervisor keeps background workers, queue consumers, and WebSocket servers running continuously 24/7. It automatically restarts them upon unexpected exits, fatal crashes, or server reboots. UNISELV enables non-root user-scoped drop-in configuration files located directly inside your home directory.</p>
@@ -147,7 +147,7 @@ stdout_logfile_backups=2</code></pre>
 
         <!-- 3. LARAVEL QUEUE WORKERS GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-queue" style="border-top: 3px solid var(--uniselv-primary);">
-            <span class="uniselv-help-badge badge-normal">Stack Guide 3 / 8</span>
+            <span class="uniselv-help-badge badge-normal">Stack Guide 3 / 9</span>
             <h4 class="uniselv-help-card-title">3. Laravel Queue Workers Implementation Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Long-running tasks such as sending emails, dispatching push notifications, PDF rendering, and processing webhooks should never block HTTP web requests. Queue workers offload these jobs to the background, allowing web requests to complete in sub-50ms latency while background tasks are handled asynchronously.</p>
@@ -186,7 +186,7 @@ SendWelcomeEmail::dispatch($user);</code></pre>
 
         <!-- 4. LARAVEL HORIZON GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-horizon" style="border-top: 3px solid #6366f1;">
-            <span class="uniselv-help-badge" style="background:#eef2ff;color:#4f46e5;border:1px solid #e0e7ff;">Stack Guide 4 / 8</span>
+            <span class="uniselv-help-badge" style="background:#eef2ff;color:#4f46e5;border:1px solid #e0e7ff;">Stack Guide 4 / 9</span>
             <h4 class="uniselv-help-card-title">4. Laravel Horizon Queue Dashboard &amp; Monitoring Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Laravel Horizon provides a dashboard and code-driven configuration for Redis queues. It offers real-time job throughput metrics, runtime graphs, queue wait times, job failure diagnostics, and auto-balancing worker pools.</p>
@@ -220,7 +220,7 @@ command=/usr/local/apps/php84/bin/php /home/username/public_html/artisan horizon
 
         <!-- 5. LARAVEL REVERB GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-reverb" style="border-top: 3px solid #f59e0b;">
-            <span class="uniselv-help-badge" style="background:#fffbeb;color:#d97706;border:1px solid #fef3c7;">Stack Guide 5 / 8</span>
+            <span class="uniselv-help-badge" style="background:#fffbeb;color:#d97706;border:1px solid #fef3c7;">Stack Guide 5 / 9</span>
             <h4 class="uniselv-help-card-title">5. Laravel Reverb / WebSocket &amp; SSL Reverse Proxy Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Laravel Reverb is a high-speed, first-party WebSocket server designed for seamless integration with Laravel. It powers real-time chat, live notifications, live order tracking, and dynamic UI updates without page refreshes, eliminating third-party subscription costs (such as Pusher).</p>
@@ -271,7 +271,7 @@ broadcast(new OrderUpdated($order));</code></pre>
 
         <!-- 6. LARAVEL SCHEDULER GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-scheduler" style="border-top: 3px solid #06b6d4;">
-            <span class="uniselv-help-badge" style="background:#ecfeff;color:#0891b2;border:1px solid #cffafe;">Stack Guide 6 / 8</span>
+            <span class="uniselv-help-badge" style="background:#ecfeff;color:#0891b2;border:1px solid #cffafe;">Stack Guide 6 / 9</span>
             <h4 class="uniselv-help-card-title">6. Laravel Scheduler &amp; Automated Webuzo Cron Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Instead of managing multiple disparate server crons, Laravel Scheduler uses a single 1-minute crontab entry to execute all scheduled commands defined directly in your application code (daily backups, database cleanup, hourly email summaries, etc.).</p>
@@ -300,7 +300,7 @@ Schedule::call(function () {
 
         <!-- 7. CHROME BROWSER ENGINE GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-chrome" style="border-top: 3px solid #14b8a6;">
-            <span class="uniselv-help-badge" style="background:#f0fdfa;color:#0d9488;border:1px solid #ccfbf1;">Stack Guide 7 / 8</span>
+            <span class="uniselv-help-badge" style="background:#f0fdfa;color:#0d9488;border:1px solid #ccfbf1;">Stack Guide 7 / 9</span>
             <h4 class="uniselv-help-card-title">7. Chrome Browser Engine (Headless PDF &amp; Screenshots) Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> Headless Chrome is utilized on the server for rendering pixel-perfect PDF invoices, taking automated webpage screenshots, generating social share cards, and running headless browser automations via Spatie Browsershot or Puppeteer.</p>
@@ -340,7 +340,7 @@ return response($pdfData)->header('Content-Type', 'application/pdf');</code></pr
 
         <!-- 8. OPENSWOOLE & OCTANE GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-openswoole" style="border-top: 3px solid #10b981;">
-            <span class="uniselv-help-badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;">Stack Guide 8 / 8</span>
+            <span class="uniselv-help-badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;">Stack Guide 8 / 9</span>
             <h4 class="uniselv-help-card-title">8. OpenSwoole Runtime &amp; Laravel Octane Acceleration Guide</h4>
             <div class="uniselv-help-card-desc">
                 <p><strong>Overview &amp; Architecture:</strong> In standard PHP-FPM, the entire Laravel framework bootstraps on every single request. OpenSwoole and Laravel Octane keep the application booted in memory, serving incoming requests via high-concurrency event loops, achieving up to 10x throughput and sub-10ms response times.</p>
@@ -367,6 +367,58 @@ OCTANE_TASK_WORKERS=1</code></pre>
         </div>
 
         <!-- ==================== END 8 MODERN SERVICES DEVELOPER GUIDES ==================== -->
+
+        <!-- 9. CLOUDFLARE WARP PROXY GUIDE -->
+        <div class="uniselv-help-card" data-cat="stack-suite laravel features" id="help-topic-guide-warp" style="border-top: 3px solid #f97316;">
+            <span class="uniselv-help-badge" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;">Stack Guide 9 / 9</span>
+            <h4 class="uniselv-help-card-title">9. Cloudflare WARP Proxy (Private Outbound IP &amp; Routing) Guide</h4>
+            <div class="uniselv-help-card-desc">
+                <p><strong>Overview &amp; Why No VPS Is Needed:</strong> Many APIs, scraping pipelines, and Cloudflare-protected endpoints require traffic routed through Cloudflare WARP. UNISELV provisions a shared, kernel-isolated <strong>Local SOCKS5 Proxy</strong> (<code>socks5h://127.0.0.1:40000</code> by default) enforced by Linux UID firewall rules—so only administrator-authorized accounts can connect, without affecting your website's normal inbound traffic or other accounts.</p>
+
+                <p class="uniselv-alert-box alert-warning" style="padding:6px 10px;margin-top:6px;font-size:0.82rem;"><strong>Important — Use <code>socks5h://</code>:</strong> Always use <code>socks5h://</code> (or <code>CURLPROXY_SOCKS5_HOSTNAME</code> in PHP cURL) so DNS lookups also resolve through Cloudflare WARP instead of leaking locally. Note: If your app gets <code>Connection refused</code> on the proxy port, ask your administrator to grant <code>platform_warp</code> access to your account.</p>
+
+                <h5 style="margin:10px 0 4px 0;font-size:0.88rem;color: var(--uniselv-text-main);">1. Required <code>.env</code> Configuration Fields:</h5>
+                <table class="uniselv-field-table">
+                    <thead>
+                        <tr><th>Field Name</th><th>Value</th><th>Description</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><code>WARP_PROXY_URL</code></td><td><code>socks5h://127.0.0.1:40000</code></td><td>Local UID-firewalled WARP SOCKS5 endpoint (check your exact port in <em>App Services &amp; Tools</em>)</td></tr>
+                    </tbody>
+                </table>
+
+                <h5 style="margin:10px 0 4px 0;font-size:0.88rem;color: var(--uniselv-text-main);">2. Laravel <code>Http</code> Client &amp; Native PHP cURL Examples:</h5>
+                <pre class="uniselv-code-block"><code>// Laravel Http::withOptions (Guzzle)
+use Illuminate\Support\Facades\Http;
+
+$response = Http::withOptions([
+    'proxy' =&gt; env('WARP_PROXY_URL', 'socks5h://127.0.0.1:40000'),
+    'timeout' =&gt; 15,
+])-&gt;get('https://www.cloudflare.com/cdn-cgi/trace');
+
+// Native PHP cURL
+$ch = curl_init('https://www.cloudflare.com/cdn-cgi/trace');
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER =&gt; true,
+    CURLOPT_PROXY =&gt; '127.0.0.1:40000',
+    CURLOPT_PROXYTYPE =&gt; CURLPROXY_SOCKS5_HOSTNAME,
+]);
+$trace = curl_exec($ch); // Should show warp=on</code></pre>
+
+                <h5 style="margin:10px 0 4px 0;font-size:0.88rem;color: var(--uniselv-text-main);">3. Node.js, Python &amp; Headless Chrome / Puppeteer Examples:</h5>
+                <pre class="uniselv-code-block"><code>// Node.js Axios (npm install axios socks-proxy-agent)
+const { SocksProxyAgent } = require('socks-proxy-agent');
+const agent = new SocksProxyAgent('socks5h://127.0.0.1:40000');
+const res = await axios.get('https://www.cloudflare.com/cdn-cgi/trace', { httpAgent: agent, httpsAgent: agent });
+
+// Puppeteer / Headless Chrome routed through WARP
+const browser = await puppeteer.launch({
+    executablePath: '/usr/bin/google-chrome-stable',
+    args: ['--proxy-server=socks5://127.0.0.1:40000', '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+});</code></pre>
+                <p style="font-size:0.8rem;color: var(--uniselv-text-muted);margin-top:6px;"><strong>Dashboard Verification:</strong> Click <strong>🧪 Test WARP</strong> on the <em>Cloudflare WARP Proxy Hub</em> card on your <em>Dashboard</em> tab (or <strong>🧪 Run WARP Proxy Test</strong> in <em>App Services &amp; Tools</em>) to verify live <code>warp=on</code> routing and exit IP under your account UID.</p>
+            </div>
+        </div>
 
 
         <!-- 1. QUICK START -->
@@ -580,7 +632,7 @@ stdout_logfile_backups=2</code></pre>
                     <tr style="border-bottom:1px solid var(--uniselv-border);"><td style="padding:6px 0; font-weight:600; width:190px;">Resource Manager Version:</td><td><strong>v<?php echo $uniselvEuVersion; ?></strong> (OpenSwoole, Headless Chrome &amp; Managed Laravel Platform)</td></tr>
                     <tr style="border-bottom:1px solid var(--uniselv-border);"><td style="padding:6px 0; font-weight:600;">Kernel Isolation:</td><td>Linux <strong>Cgroups v2</strong> per-account resource slice</td></tr>
                     <tr style="border-bottom:1px solid var(--uniselv-border);"><td style="padding:6px 0; font-weight:600;">Available PHP Runtimes:</td><td><?php echo htmlspecialchars($uniselvEuPhp ? implode(', ', $uniselvEuPhp) : 'Standard Webuzo PHP', ENT_QUOTES, 'UTF-8'); ?></td></tr>
-                    <tr><td style="padding:6px 0; font-weight:600;">Managed App Features:</td><td>One-Click Laravel Queue / Horizon / Reverb / Scheduler, Headless Chrome Engine (PDF &amp; Screenshots), Isolated Redis ACL (<code>SHA-256</code> hashed) &amp; Dedicated Port Registry</td></tr>
+                    <tr><td style="padding:6px 0; font-weight:600;">Managed App Features:</td><td>One-Click Laravel Queue / Horizon / Reverb / Scheduler, Headless Chrome Engine (PDF &amp; Screenshots), UID-Isolated Cloudflare WARP Proxy (SOCKS5), Isolated Redis ACL (<code>SHA-256</code> hashed) &amp; Dedicated Port Registry</td></tr>
                 </table>
                 Account limits and the shared hosting pool reduce resource contention. Shared database, storage and host pressure can still affect site performance; this is not complete container or filesystem isolation. For questions regarding your plan allocation or upgrading your limits, contact your hosting provider.
             </div>

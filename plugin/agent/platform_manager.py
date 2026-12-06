@@ -62,6 +62,7 @@ PLATFORM_PERMISSION_KEYS = (
     'platform_laravel_scheduler',
     'platform_supervisor',
     'platform_chrome',
+    'platform_warp',
 )
 PLATFORM_PERMISSION_DEFAULTS = {
     'platform_laravel_queue': True,
@@ -70,6 +71,7 @@ PLATFORM_PERMISSION_DEFAULTS = {
     'platform_laravel_scheduler': True,
     'platform_supervisor': False,
     'platform_chrome': False,
+    'platform_warp': False,
 }
 HEAVY_BINARY_NAMES = {
     'chrome', 'chromium', 'chromium-browser', 'headless_shell', 'chrome-headless-shell',
@@ -94,6 +96,9 @@ DEFAULT_PLATFORM_SETTINGS = {
     'platform_chrome_enabled': '1',
     'platform_chrome_max_concurrent': '2',
     'platform_chrome_max_sec': '300',
+    'platform_warp_enabled': '1',
+    'platform_warp_proxy_port': '40000',
+    'platform_warp_license_configured': '0',
     'platform_log_threshold_mib': '250',
     'platform_log_auto_truncate': '0',
     'platform_redis_lock_default': '0',
@@ -189,7 +194,7 @@ def _safe_home_subpath(username: str, raw_path: str, home_override: Optional[str
 # ==================== 1. OS PREFLIGHT & BUILD DEPENDENCY INSTALLER ====================
 
 def _detect_distro() -> Dict[str, str]:
-    info = {'id': 'unknown', 'like': '', 'name': 'Linux', 'version_id': '', 'pkg_manager': 'unknown', 'family': 'unknown'}
+    info = {'id': 'unknown', 'like': '', 'name': 'Linux', 'version_id': '', 'codename': '', 'pkg_manager': 'unknown', 'family': 'unknown'}
     os_rel = pathlib.Path('/etc/os-release')
     if os_rel.is_file():
         for line in os_rel.read_text(encoding='utf-8', errors='replace').splitlines():
@@ -205,6 +210,9 @@ def _detect_distro() -> Dict[str, str]:
                 info['name'] = v
             elif k == 'VERSION_ID':
                 info['version_id'] = v
+            elif k in ('VERSION_CODENAME', 'UBUNTU_CODENAME'):
+                if not info['codename'] or k == 'VERSION_CODENAME':
+                    info['codename'] = v.lower()
     tokens = set((info['id'] + ' ' + info['like']).split())
     if tokens & {'ubuntu', 'debian'}:
         info['family'] = 'debian'
@@ -762,13 +770,22 @@ def ensure_account_port_allocation(collector: Any, db_path: str, username: str) 
             base_port = int(row['base_port'])
         else:
             used_bases = {int(r[0]) for r in conn.execute('SELECT base_port FROM account_port_allocations').fetchall()}
+            blocked_ports = {p['port'] for p in _get_live_listening_ports()}
+            warp_port = _get_warp_proxy_port(load_platform_settings(db_path))
+            blocked_ports.add(warp_port)
+
+            def _block_busy(base_cand: int) -> bool:
+                if base_cand in used_bases:
+                    return True
+                return any((base_cand + off) in blocked_ports for off in range(10))
+
             seed = (int(uid) * 10) if int(uid) >= 1000 else (sum(ord(c) for c in username) * 10)
             candidate = 20000 + ((seed % 3900) // 10) * 10
-            while candidate in used_bases and candidate < 59900:
+            while _block_busy(candidate) and candidate < 59900:
                 candidate += 10
-            if candidate in used_bases:
+            if _block_busy(candidate):
                 for p in range(20000, 59900, 10):
-                    if p not in used_bases:
+                    if not _block_busy(p):
                         candidate = p
                         break
             base_port = candidate
@@ -1582,6 +1599,11 @@ def set_user_platform_permissions(
             sync_chrome_os_permissions(collector, db_path)
             if not applied['platform_chrome']:
                 kill_user_chrome_processes(username, collector, db_path)
+        except Exception:
+            pass
+    if 'platform_warp' in applied:
+        try:
+            sync_warp_os_permissions(collector, db_path)
         except Exception:
             pass
     enforcement = enforce_platform_permissions(collector, db_path, target_user=username)
@@ -3694,8 +3716,10 @@ def get_platform_overview_payload(collector: Any, db_path: str, target_user: Opt
     rt = scan_tenant_runtimes_and_binaries(collector, db_path)
     redis_st = get_redis_isolation_status(collector, db_path)
     ports = list_all_port_allocations(collector, db_path)
+    port_inv = get_server_port_inventory(collector, db_path)
     user_perms = {u: get_user_platform_permissions(db_path, u) for u in (lrv.get('accounts') or [])}
     chrome_st = get_chrome_engine_status(collector, db_path)
+    warp_st = get_warp_engine_status(collector, db_path)
     return {
         'success': True,
         'settings': settings,
@@ -3704,10 +3728,12 @@ def get_platform_overview_payload(collector: Any, db_path: str, target_user: Opt
         'stack_readiness': get_laravel_stack_readiness(db_path),
         'user_permissions': user_perms,
         'chrome': chrome_st,
+        'warp': warp_st,
         'laravel': lrv,
         'runtimes': rt.get('processes', []),
         'redis': redis_st,
         'port_allocations': ports,
+        'port_inventory': port_inv,
     }
 
 
@@ -4292,6 +4318,1276 @@ def kill_user_chrome_processes(username: str, collector: Any, db_path: str) -> D
     return {'success': True, 'stopped_count': len(stopped), 'pids': stopped}
 
 
+# ==================== 8. CLOUDFLARE WARP PROXY GOVERNANCE & ACCESS CONTROL ====================
+
+WARP_GROUP_NAME = 'uniselv-warp'
+WARP_CLI_CANDIDATES = ['/usr/bin/warp-cli', '/usr/local/bin/warp-cli']
+WARP_SVC_UNIT = 'warp-svc.service'
+WARP_NFT_TABLE = 'uniselv_warp'
+WARP_APT_LIST = '/etc/apt/sources.list.d/cloudflare-client.list'
+WARP_APT_KEYRING = '/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg'
+WARP_RESERVED_PORTS = {22, 80, 443, 2002, 2003, 2004, 2005, 3306, 6379, 9154}
+CSF_CONF_PATH = '/etc/csf/csf.conf'
+WARP_CSF_REQUIRED_PORTS = ('443', '2408', '4443', '8095', '8443')
+WEBUZO_KNOWN_PORTS = {2002, 2003, 2004, 2005, 2006, 2086, 2087, 2089, 5506, 5507, 6606, 6607}
+
+
+def _run_ss_tulnp() -> str:
+    """Return raw `ss -H -tulnp` output on POSIX hosts, or empty string on Windows/unavailable."""
+    if not _is_posix_host():
+        return ''
+    ss_bin = shutil.which('ss')
+    if not ss_bin:
+        for cand in ('/usr/sbin/ss', '/bin/ss', '/sbin/ss', '/usr/bin/ss'):
+            if os.path.isfile(cand):
+                ss_bin = cand
+                break
+    if not ss_bin:
+        return ''
+    try:
+        r = subprocess.run([ss_bin, '-H', '-tulnp'], capture_output=True, text=True, timeout=6)
+        return r.stdout or ''
+    except Exception:
+        return ''
+
+
+def _parse_ss_tulnp_line(line: str) -> Optional[Dict[str, Any]]:
+    """Parse one `ss -H -tulnp` line into protocol, local_address, port, process, pid."""
+    parts = str(line or '').split()
+    if len(parts) < 5:
+        return None
+    proto = parts[0].lower()
+    if proto not in ('tcp', 'udp', 'tcp6', 'udp6'):
+        return None
+    local_raw = parts[4]
+    if ':' not in local_raw:
+        return None
+    host_part, port_str = local_raw.rsplit(':', 1)
+    if not port_str.isdigit():
+        return None
+    port = int(port_str)
+    if '[' in local_raw and proto in ('tcp', 'udp'):
+        proto = f'{proto}6'
+    proc_name = ''
+    pid_val: Optional[int] = None
+    tail = ' '.join(parts[6:]) if len(parts) > 6 else ''
+    m_proc = re.search(r'\(\("([^"]+)",pid=(\d+)', tail)
+    if m_proc:
+        proc_name = m_proc.group(1)
+        pid_val = int(m_proc.group(2))
+    return {
+        'protocol': proto,
+        'local_address': host_part.strip('[]') or '0.0.0.0',
+        'port': port,
+        'process': proc_name or 'kernel/unknown',
+        'pid': pid_val,
+    }
+
+
+def _get_live_listening_ports() -> List[Dict[str, Any]]:
+    """Collect live TCP/UDP listening sockets on the host."""
+    raw = _run_ss_tulnp()
+    out: List[Dict[str, Any]] = []
+    for line in raw.splitlines():
+        parsed = _parse_ss_tulnp_line(line)
+        if parsed is not None:
+            out.append(parsed)
+    return out
+
+
+def _classify_port_owner(port: int, process: str, plugin_ports_map: Dict[int, str]) -> str:
+    """Classify a listening port into a clear operator-facing service category."""
+    proc_l = str(process or '').lower()
+    if port in plugin_ports_map:
+        return 'UNISELV Plugin'
+    if 'warp' in proc_l:
+        return 'Cloudflare WARP'
+    if port in WEBUZO_KNOWN_PORTS or 'webuzo' in proc_l or 'emps' in proc_l:
+        return 'Webuzo Panel'
+    if any(k in proc_l for k in ('nginx', 'apache', 'httpd', 'litespeed', 'caddy')):
+        return 'Web Server'
+    if any(k in proc_l for k in ('mysql', 'mariadb', 'postgres', 'postmaster', 'redis', 'mongod')):
+        return 'Database / Cache'
+    if any(k in proc_l for k in ('exim', 'dovecot', 'named', 'postfix', 'mta-sts', 'spamd')):
+        return 'Mail / DNS'
+    if any(k in proc_l for k in ('ssh', 'systemd', 'chrony', 'rpc')):
+        return 'System / SSH'
+    return 'Other Service'
+
+
+def get_server_port_inventory(collector: Any, db_path: str) -> Dict[str, Any]:
+    """Build dynamic inventory of all live VPS listening ports and plugin-managed/reserved ports."""
+    settings = load_platform_settings(db_path)
+    warp_port = _get_warp_proxy_port(settings)
+    warp_installed = bool(_find_warp_cli())
+
+    allocations = list_all_port_allocations(collector, db_path) if (db_path and os.path.exists(db_path)) else []
+    plugin_ports_map: Dict[int, str] = {}
+    plugin_owner_map: Dict[int, str] = {}
+    plugin_ports_map[warp_port] = 'Cloudflare WARP SOCKS5 Proxy'
+    plugin_owner_map[warp_port] = 'warp-svc'
+
+    service_labels = (
+        ('octane_port', 'Octane'),
+        ('reverb_port', 'Reverb WS'),
+        ('horizon_metrics_port', 'Horizon'),
+        ('node_port', 'Node App'),
+        ('python_port', 'Python App'),
+    )
+    for alloc in allocations:
+        uname = str(alloc.get('username') or '')
+        pmap = alloc.get('ports') or {}
+        for pkey, plabel in service_labels:
+            pval = int(pmap.get(pkey, 0) or 0)
+            if pval > 0:
+                plugin_ports_map[pval] = f'{uname} · {plabel}'
+                plugin_owner_map[pval] = uname
+
+    live_raw = _get_live_listening_ports()
+    grouped: Dict[Tuple[int, str, Optional[int]], Dict[str, Any]] = {}
+    live_by_port: Dict[int, List[Dict[str, Any]]] = {}
+
+    for item in live_raw:
+        port = int(item['port'])
+        live_by_port.setdefault(port, []).append(item)
+        gk = (port, item['process'], item['pid'])
+        if gk not in grouped:
+            cat = _classify_port_owner(port, item['process'], plugin_ports_map)
+            is_plugin = port in plugin_ports_map
+            proc_l = item['process'].lower()
+            is_conflict = False
+            if port == warp_port and 'warp' not in proc_l:
+                is_conflict = True
+            elif is_plugin and port != warp_port and any(sys_p in proc_l for sys_p in ('named', 'exim', 'dovecot', 'mariadb', 'mysql', 'postmaster', 'sshd', 'nginx-1.')):
+                is_conflict = True
+            grouped[gk] = {
+                'port': port,
+                'protocols': [item['protocol']],
+                'addresses': [item['local_address']],
+                'process': item['process'],
+                'pid': item['pid'],
+                'category': cat,
+                'managed_by_plugin': is_plugin,
+                'plugin_label': plugin_ports_map.get(port, ''),
+                'conflict': is_conflict,
+            }
+        else:
+            entry = grouped[gk]
+            if item['protocol'] not in entry['protocols']:
+                entry['protocols'].append(item['protocol'])
+            if item['local_address'] not in entry['addresses']:
+                entry['addresses'].append(item['local_address'])
+
+    live_ports = sorted(grouped.values(), key=lambda x: (x['port'], x['process']))
+    conflicts: List[Dict[str, Any]] = []
+    for lp in live_ports:
+        if lp['conflict']:
+            conflicts.append({
+                'port': lp['port'],
+                'plugin_label': lp['plugin_label'],
+                'live_process': lp['process'],
+                'pid': lp['pid'],
+            })
+
+    plugin_ports: List[Dict[str, Any]] = [{
+        'port': warp_port,
+        'range': str(warp_port),
+        'owner': 'server (WARP)',
+        'service': 'Cloudflare WARP SOCKS5 Proxy',
+        'listening': warp_port in live_by_port,
+        'installed': warp_installed,
+        'conflict': any(c['port'] == warp_port for c in conflicts),
+    }]
+    for alloc in allocations:
+        uname = str(alloc.get('username') or '')
+        base_p = int(alloc.get('base_port', 0) or 0)
+        end_p = int(alloc.get('range_end', base_p + 9) or (base_p + 9))
+        pmap = alloc.get('ports') or {}
+        for pkey, plabel in service_labels:
+            pval = int(pmap.get(pkey, 0) or 0)
+            if pval > 0:
+                plugin_ports.append({
+                    'port': pval,
+                    'range': f'{base_p}-{end_p}',
+                    'owner': uname,
+                    'service': plabel,
+                    'listening': pval in live_by_port,
+                    'installed': True,
+                    'conflict': any(c['port'] == pval for c in conflicts),
+                })
+
+    webuzo_count = sum(1 for x in live_ports if x['category'] == 'Webuzo Panel')
+    return {
+        'success': True,
+        'checked_at': int(time.time()),
+        'live_ports': live_ports,
+        'plugin_ports': plugin_ports,
+        'conflicts': conflicts,
+        'summary': {
+            'total_live_ports': len(live_ports),
+            'plugin_managed_ports': len(plugin_ports),
+            'webuzo_ports': webuzo_count,
+            'conflict_count': len(conflicts),
+        },
+    }
+
+
+def _find_warp_cli() -> str:
+    """Return path to installed warp-cli executable or empty string."""
+    for cand in WARP_CLI_CANDIDATES:
+        if os.path.exists(cand):
+            return cand
+    return shutil.which('warp-cli') or ''
+
+
+def _load_known_users(collector: Any, db_path: str) -> Dict[str, Dict[str, Any]]:
+    """Load Webuzo users from collector with SQLite account_permissions fallback."""
+    users: Dict[str, Dict[str, Any]] = {}
+    if collector and hasattr(collector, 'get_webuzo_users'):
+        try:
+            users = collector.get_webuzo_users() or {}
+        except Exception:
+            users = {}
+    if not users and db_path and os.path.exists(db_path):
+        try:
+            with closing(sqlite3.connect(db_path)) as conn:
+                for row in conn.execute('SELECT DISTINCT username FROM account_permissions').fetchall():
+                    if row[0]:
+                        users[str(row[0])] = {}
+        except Exception:
+            pass
+    return users
+
+
+def _read_group_members(group_name: str) -> List[str]:
+    """Return member usernames listed for a Linux group in /etc/group."""
+    if os.name == 'nt' or not os.path.exists('/etc/group'):
+        return []
+    try:
+        with open('/etc/group', 'r', encoding='utf-8', errors='replace') as gf:
+            for line in gf:
+                parts = line.strip().split(':')
+                if parts and parts[0] == group_name and len(parts) >= 4:
+                    return [m.strip() for m in parts[3].split(',') if m.strip()]
+    except Exception:
+        pass
+    return []
+
+
+def _get_warp_proxy_port(settings: Dict[str, str]) -> int:
+    try:
+        port = int(settings.get('platform_warp_proxy_port', '40000') or 40000)
+        if 1024 <= port <= 65535:
+            return port
+    except (TypeError, ValueError):
+        pass
+    return 40000
+
+
+def _validate_warp_proxy_port(raw_port: Any, db_path: str) -> Tuple[Optional[int], str]:
+    """Validate WARP SOCKS5 proxy port against bounds, reserved system ports, and tenant port allocations."""
+    try:
+        if isinstance(raw_port, bool):
+            raise ValueError('invalid')
+        port = int(str(raw_port).strip())
+    except (TypeError, ValueError):
+        return None, 'Proxy port must be an integer between 1024 and 65535.'
+    if port < 1024 or port > 65535:
+        return None, 'Proxy port must be between 1024 and 65535.'
+    if port in WARP_RESERVED_PORTS:
+        return None, f'Port {port} is reserved for system/panel services.'
+    if db_path and os.path.exists(db_path):
+        try:
+            with closing(sqlite3.connect(db_path)) as conn:
+                rows = conn.execute('SELECT username, base_port, port_count FROM account_port_allocations').fetchall()
+                for uname, base_port, port_count in rows:
+                    b = int(base_port)
+                    cnt = max(1, int(port_count or 10))
+                    if b <= port < b + cnt:
+                        return None, f'Port {port} collides with allocated app port range ({b}-{b + cnt - 1}) for {uname}.'
+        except Exception:
+            pass
+    for live in _get_live_listening_ports():
+        if int(live['port']) == port and 'warp' not in str(live.get('process', '')).lower():
+            return None, f"Port {port} is currently in use on this server by {live.get('process', 'another process')} (PID {live.get('pid') or '-'})."
+    return port, ''
+
+
+def _parse_warp_status_output(text: str) -> Dict[str, Any]:
+    """Parse `warp-cli status` output into structured connection state."""
+    raw = str(text or '')
+    low = raw.lower()
+    connected = 'status update: connected' in low or ('connected' in low and 'disconnected' not in low and 'connecting' not in low)
+    state_label = 'Connected' if connected else ('Connecting' if 'connecting' in low else ('Disconnected' if 'disconnected' in low else 'Unknown'))
+    return {
+        'connected': connected,
+        'state_label': state_label,
+        'raw': raw.strip(),
+    }
+
+
+def _parse_cf_trace(text: str) -> Dict[str, str]:
+    """Parse key=value lines from Cloudflare /cdn-cgi/trace response."""
+    parsed: Dict[str, str] = {}
+    for line in str(text or '').splitlines():
+        if '=' in line:
+            k, v = line.split('=', 1)
+            parsed[k.strip()] = v.strip()
+    return parsed
+
+
+def _warp_cli_env() -> Dict[str, str]:
+    """Build sanitized env for warp-cli so systemd agent RUNTIME_DIRECTORY never redirects socket lookup."""
+    env = dict(os.environ)
+    env.pop('RUNTIME_DIRECTORY', None)
+    env.pop('XDG_RUNTIME_DIR', None)
+    if not env.get('HOME'):
+        env['HOME'] = '/root'
+    return env
+
+
+def _wait_for_warp_socket(max_wait_sec: float = 5.0) -> bool:
+    """Wait briefly for warp-svc to bind /run/cloudflare-warp/warp_service after systemd start."""
+    if not _is_posix_host():
+        return True
+    deadline = time.time() + max_wait_sec
+    while time.time() < deadline:
+        if os.path.exists('/run/cloudflare-warp/warp_service'):
+            return True
+        time.sleep(0.2)
+    return os.path.exists('/run/cloudflare-warp/warp_service')
+
+
+def _ensure_warp_registration(bin_path: str) -> subprocess.CompletedProcess:
+    """Ensure Cloudflare WARP client has an active registration, creating a Free one if missing."""
+    reg_chk = _run_warp_cli(bin_path, ['registration', 'show'], timeout=12)
+    if reg_chk.returncode == 0:
+        return reg_chk
+    return _run_warp_cli(bin_path, ['registration', 'new'], timeout=25)
+
+
+def _get_warp_cli_settings(bin_path: str) -> Tuple[str, Optional[int]]:
+    """Query configured WARP mode and proxy port from `warp-cli settings`."""
+    if not bin_path or not _is_posix_host():
+        return 'proxy', None
+    try:
+        res = subprocess.run([bin_path, '--accept-tos', 'settings'], capture_output=True, text=True, timeout=6, env=_warp_cli_env())
+        txt = (res.stdout or '') + '\n' + (res.stderr or '')
+        mode_val = ''
+        port_val: Optional[int] = None
+        m = re.search(r'Mode:\s*([A-Za-z0-9_+-]+)', txt, re.IGNORECASE)
+        if m:
+            raw_m = m.group(1).strip().lower()
+            mode_val = 'proxy' if 'proxy' in raw_m else raw_m
+        pm = re.search(r'Proxy\s+port:\s*(\d+)', txt, re.IGNORECASE)
+        if not pm:
+            pm = re.search(r'Mode:\s*\S+\s+on\s+port\s+(\d+)', txt, re.IGNORECASE)
+        if pm:
+            port_val = int(pm.group(1))
+        return mode_val, port_val
+    except Exception:
+        return '', None
+
+
+def _get_warp_cli_mode(bin_path: str) -> str:
+    """Query configured WARP mode (`proxy`, `warp`, etc.) from `warp-cli settings`."""
+    mode_val, _ = _get_warp_cli_settings(bin_path)
+    return mode_val
+
+
+def _warp_bin_mode_gid(path: str) -> Tuple[int, int]:
+    st = os.stat(path)
+    return st.st_mode & 0o777, st.st_gid
+
+
+def _find_nft_bin() -> str:
+    found = shutil.which('nft')
+    if found:
+        return found
+    for cand in ('/usr/sbin/nft', '/sbin/nft', '/usr/bin/nft'):
+        if os.path.isfile(cand):
+            return cand
+    return ''
+
+
+def _get_expected_warp_uids(collector: Any, db_path: str, globally_enabled: bool) -> List[int]:
+    """Return sorted list of Linux UIDs permitted to connect to the WARP proxy."""
+    if not globally_enabled:
+        return []
+    users = _load_known_users(collector, db_path)
+    uids: List[int] = []
+    for uname, uinfo in users.items():
+        perms = get_user_platform_permissions(db_path, uname)
+        if not perms.get('platform_warp', False):
+            continue
+        uid_val = int((uinfo or {}).get('uid', 0) or 0)
+        if not uid_val:
+            uid_val, _, _ = _resolve_user_ids(uname)
+        if uid_val > 0:
+            uids.append(uid_val)
+    return sorted(set(uids))
+
+
+def _parse_nft_allowed_skuid_set(nft_output: str, proxy_port: int) -> List[int]:
+    """Extract permitted non-root UIDs for `proxy_port` from `nft list table` output."""
+    port_pat = rf'dport\s+{int(proxy_port)}\b'
+    found_uids: List[int] = []
+    for line in str(nft_output or '').splitlines():
+        if not re.search(port_pat, line) or 'accept' not in line:
+            continue
+        m_set = re.search(r'meta\s+skuid\s*\{\s*([^}]+)\s*\}', line)
+        if m_set:
+            for tok in m_set.group(1).split(','):
+                tok = tok.strip()
+                if tok.isdigit() and int(tok) > 0:
+                    found_uids.append(int(tok))
+            continue
+        m_single = re.search(r'meta\s+skuid\s+(\d+)\b', line)
+        if m_single and int(m_single.group(1)) > 0:
+            found_uids.append(int(m_single.group(1)))
+    return sorted(set(found_uids))
+
+
+def _is_warp_nft_active(
+    proxy_port: int,
+    globally_enabled: Optional[bool] = None,
+    allowed_uids: Optional[List[int]] = None,
+) -> bool:
+    """Return True if `nftables` `inet uniselv_warp` table matches port, root accept, reject rule, and UID set."""
+    nft_bin = _find_nft_bin()
+    if not _is_posix_host() or not nft_bin:
+        return os.name == 'nt'
+    try:
+        r = subprocess.run([nft_bin, 'list', 'table', 'inet', WARP_NFT_TABLE], capture_output=True, text=True, timeout=5)
+        if r.returncode != 0:
+            return False
+        out = r.stdout or ''
+        port = int(proxy_port)
+        has_root = bool(re.search(rf'oifname\s+"lo"\s+tcp\s+dport\s+{port}\s+meta\s+skuid\s+0\s+accept', out))
+        has_reject = bool(re.search(rf'oifname\s+"lo"\s+tcp\s+dport\s+{port}.*reject\s+with\s+tcp\s+reset', out))
+        if not (has_root and has_reject):
+            return False
+        if globally_enabled is not None or allowed_uids is not None:
+            expected = sorted({int(u) for u in (allowed_uids or []) if int(u) > 0}) if (globally_enabled is not False) else []
+            live_uids = _parse_nft_allowed_skuid_set(out, port)
+            if live_uids != expected:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def build_warp_nftables_ruleset(proxy_port: int, globally_enabled: bool, allowed_uids: List[int]) -> str:
+    """Build atomic nftables ruleset confining localhost SOCKS5 proxy port to root and permitted UIDs."""
+    port = int(proxy_port)
+    clean_uids = sorted({int(u) for u in allowed_uids if int(u) > 0})
+    lines = [
+        f'table inet {WARP_NFT_TABLE} {{',
+        '    chain output {',
+        '        type filter hook output priority 0; policy accept;',
+        f'        oifname "lo" tcp dport {port} meta skuid 0 accept',
+    ]
+    if globally_enabled and clean_uids:
+        uid_set = ', '.join(str(u) for u in clean_uids)
+        lines.append(f'        oifname "lo" tcp dport {port} meta skuid {{ {uid_set} }} accept')
+    lines.extend([
+        f'        oifname "lo" tcp dport {port} counter reject with tcp reset',
+        '    }',
+        '}',
+        '',
+    ])
+    return '\n'.join(lines)
+
+
+def _apply_warp_nftables(proxy_port: int, globally_enabled: bool, allowed_uids: List[int]) -> Tuple[bool, str]:
+    """Replace the isolated `inet uniselv_warp` nftables table in a single atomic batch."""
+    if not _is_posix_host():
+        return True, 'simulated'
+    nft_bin = _find_nft_bin()
+    if not nft_bin:
+        return False, 'nftables binary (nft) not found on host.'
+    batch = (
+        f'add table inet {WARP_NFT_TABLE}\n'
+        f'delete table inet {WARP_NFT_TABLE}\n'
+        + build_warp_nftables_ruleset(proxy_port, globally_enabled, allowed_uids)
+    )
+    res = subprocess.run([nft_bin, '-f', '-'], input=batch, capture_output=True, text=True, timeout=8)
+    if res.returncode != 0:
+        return False, (res.stderr or res.stdout or 'nftables apply failed').strip()
+    return True, 'active'
+
+
+def _write_warp_apt_sources(codename: str) -> None:
+    """Fetch Cloudflare WARP GPG keyring and write official APT repository definition."""
+    key_proc = subprocess.run(
+        ['curl', '-fsSL', 'https://pkg.cloudflareclient.com/pubkey.gpg'],
+        capture_output=True, timeout=30
+    )
+    if key_proc.returncode != 0 or not key_proc.stdout:
+        raise RuntimeError('Failed to download Cloudflare WARP GPG key')
+    pathlib.Path(WARP_APT_KEYRING).parent.mkdir(parents=True, exist_ok=True)
+    if os.path.exists(WARP_APT_KEYRING):
+        os.unlink(WARP_APT_KEYRING)
+    gpg_proc = subprocess.run(
+        ['gpg', '--yes', '--dearmor', '-o', WARP_APT_KEYRING],
+        input=key_proc.stdout, capture_output=True, timeout=20
+    )
+    if gpg_proc.returncode != 0:
+        raise RuntimeError('Failed to import Cloudflare WARP GPG keyring')
+    os.chmod(WARP_APT_KEYRING, 0o644)
+    repo_line = f'deb [signed-by={WARP_APT_KEYRING}] https://pkg.cloudflareclient.com/ {codename} main\n'
+    _atomic_write_text(pathlib.Path(WARP_APT_LIST), repo_line, mode=0o644)
+
+
+def _remove_warp_apt_sources() -> None:
+    """Remove Cloudflare WARP APT list and keyring if present."""
+    for p in (WARP_APT_LIST, WARP_APT_KEYRING):
+        try:
+            if os.path.exists(p):
+                os.unlink(p)
+        except OSError:
+            pass
+
+
+def _parse_csf_port_tokens(raw_val: str) -> List[str]:
+    return [tok.strip() for tok in str(raw_val or '').split(',') if tok.strip()]
+
+
+def _port_allowed_in_csf_tokens(port_int: int, tokens: List[str]) -> bool:
+    for tok in tokens:
+        if tok.isdigit() and int(tok) == port_int:
+            return True
+        m = re.fullmatch(r'(\d+)[:\-](\d+)', tok)
+        if m and int(m.group(1)) <= port_int <= int(m.group(2)):
+            return True
+    return False
+
+
+def get_warp_csf_egress_status() -> Dict[str, Any]:
+    """Audit CSF firewall outbound UDP settings for Cloudflare WARP tunnel ports."""
+    required_str = ','.join(WARP_CSF_REQUIRED_PORTS)
+    webuzo_steps = [
+        'Open Webuzo Admin Panel -> Security / Plugins -> ConfigServer Security & Firewall (CSF) -> Firewall Configuration.',
+        f'Under IPv4 Port Settings, locate UDP_OUT and add: {required_str}',
+        f'Under IPv6 Port Settings (if IPV6 = 1), locate UDP6_OUT and add: {required_str}',
+        'Click Change at the bottom of the page, then click Restart csf+lfd.',
+        'Return here and click "Re-check CSF & Test WARP" to verify live tunnel connectivity.',
+    ]
+    csf_path = pathlib.Path(CSF_CONF_PATH)
+    if not csf_path.is_file():
+        return {
+            'csf_installed': False,
+            'csf_active': False,
+            'ipv6_enabled': False,
+            'udp_out': [],
+            'udp6_out': [],
+            'missing_udp_out': [],
+            'missing_udp6_out': [],
+            'egress_blocked': False,
+            'required_ports': required_str,
+            'webuzo_steps': webuzo_steps,
+        }
+
+    txt = ''
+    try:
+        txt = csf_path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        pass
+
+    def _read_csf_var(name: str, default: str = '') -> str:
+        m = re.search(rf'^{name}\s*=\s*"([^"]*)"', txt, re.M)
+        return m.group(1) if m else default
+
+    testing_mode = _read_csf_var('TESTING', '1').strip()
+    ipv6_enabled = _read_csf_var('IPV6', '0').strip() == '1'
+    udp_out_tokens = _parse_csf_port_tokens(_read_csf_var('UDP_OUT', ''))
+    udp6_out_tokens = _parse_csf_port_tokens(_read_csf_var('UDP6_OUT', ''))
+
+    missing_v4 = [p for p in WARP_CSF_REQUIRED_PORTS if not _port_allowed_in_csf_tokens(int(p), udp_out_tokens)]
+    missing_v6 = [p for p in WARP_CSF_REQUIRED_PORTS if ipv6_enabled and not _port_allowed_in_csf_tokens(int(p), udp6_out_tokens)]
+    csf_active = testing_mode == '0'
+    egress_blocked = bool(csf_active and (missing_v4 or missing_v6))
+
+    return {
+        'csf_installed': True,
+        'csf_active': csf_active,
+        'ipv6_enabled': ipv6_enabled,
+        'udp_out': udp_out_tokens,
+        'udp6_out': udp6_out_tokens,
+        'missing_udp_out': missing_v4,
+        'missing_udp6_out': missing_v6,
+        'egress_blocked': egress_blocked,
+        'required_ports': required_str,
+        'webuzo_steps': webuzo_steps,
+    }
+
+
+def _run_warp_cli(bin_path: str, args: List[str], timeout: int = 20) -> subprocess.CompletedProcess:
+    return subprocess.run([bin_path, '--accept-tos', *args], capture_output=True, text=True, timeout=timeout, env=_warp_cli_env())
+
+
+def get_warp_engine_status(collector: Any, db_path: str) -> Dict[str, Any]:
+    """Full Cloudflare WARP Proxy status report for Admin Panel."""
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    proxy_port = _get_warp_proxy_port(settings)
+    license_configured = settings.get('platform_warp_license_configured', '0') == '1'
+
+    found_path = _find_warp_cli()
+    installed = bool(found_path)
+    version_str = ''
+    mode_str = ''
+    warp_mode = 'proxy'
+    connected = False
+    state_label = 'Not Installed'
+
+    if installed and _is_posix_host():
+        try:
+            vp = subprocess.run([found_path, '--version'], capture_output=True, text=True, timeout=5)
+            version_str = (vp.stdout or vp.stderr).strip()
+        except Exception as exc:
+            version_str = f'Detected ({exc})'
+        try:
+            st_bin = os.stat(found_path)
+            mode_str = oct(st_bin.st_mode)[-4:]
+        except OSError:
+            pass
+        try:
+            sp = _run_warp_cli(found_path, ['status'], timeout=6)
+            parsed = _parse_warp_status_output((sp.stdout or '') + '\n' + (sp.stderr or ''))
+            connected = parsed['connected']
+            state_label = parsed['state_label']
+        except Exception:
+            state_label = 'Unknown'
+        warp_mode = _get_warp_cli_mode(found_path) or 'proxy'
+    elif installed:
+        version_str = 'warp-cli (Simulated)'
+        mode_str = '0750'
+        connected = globally_on
+        state_label = 'Connected' if globally_on else 'Disconnected'
+
+    svc_info = _query_systemd_unit(WARP_SVC_UNIT) if installed else {'active_state': 'not-installed', 'sub_state': '', 'enabled': 'disabled'}
+    current_members = set(_read_group_members(WARP_GROUP_NAME))
+    users = _load_known_users(collector, db_path)
+
+    allowed_users: List[str] = []
+    user_matrix: List[Dict[str, Any]] = []
+    for uname, uinfo in sorted(users.items()):
+        perms = get_user_platform_permissions(db_path, uname)
+        granted = bool(perms.get('platform_warp', False))
+        if granted:
+            allowed_users.append(uname)
+        uid_val = int(uinfo.get('uid', 0) or 0)
+        if not uid_val:
+            uid_val, _, _ = _resolve_user_ids(uname)
+        user_matrix.append({
+            'username': uname,
+            'uid': uid_val,
+            'plan_name': uinfo.get('plan_name', 'default'),
+            'granted': granted,
+            'effective_allowed': globally_on and granted,
+            'in_os_group': uname in current_members,
+        })
+
+    expected_uids = _get_expected_warp_uids(collector, db_path, globally_on)
+    nft_active = _is_warp_nft_active(proxy_port, globally_enabled=globally_on, allowed_uids=expected_uids) if installed else False
+    csf_egress = get_warp_csf_egress_status()
+    return {
+        'success': True,
+        'installed': installed,
+        'version': version_str or ('Not installed' if not installed else 'cloudflare-warp'),
+        'cli_path': found_path or '/usr/bin/warp-cli',
+        'cli_mode': mode_str,
+        'globally_enabled': globally_on,
+        'service_unit': WARP_SVC_UNIT,
+        'service_active': svc_info.get('active_state') == 'active',
+        'service_state': svc_info.get('active_state', 'inactive'),
+        'connected': connected,
+        'connection_state': state_label,
+        'warp_mode': warp_mode,
+        'proxy_host': '127.0.0.1',
+        'proxy_port': proxy_port,
+        'proxy_url': f'socks5h://127.0.0.1:{proxy_port}',
+        'account_type': 'WARP+' if license_configured else 'Free WARP',
+        'license_configured': license_configured,
+        'group_name': WARP_GROUP_NAME,
+        'firewall_table': f'inet {WARP_NFT_TABLE}',
+        'firewall_active': nft_active,
+        'csf_egress': csf_egress,
+        'allowed_users': allowed_users,
+        'allowed_count': len(allowed_users),
+        'total_users': len(users),
+        'user_matrix': user_matrix,
+        'preflight': {
+            'cli_locked': bool(mode_str in ('0750', '0700') or os.name == 'nt'),
+            'proxy_mode_active': bool(warp_mode == 'proxy'),
+            'firewall_active': bool(nft_active or os.name == 'nt'),
+            'tun_available': bool(os.path.exists('/dev/net/tun') or os.name == 'nt'),
+        },
+    }
+
+
+def sync_warp_os_permissions(collector: Any, db_path: str) -> Dict[str, Any]:
+    """Lock warp-cli/socket to root, sync uniselv-warp group, and enforce nftables UID owner firewall."""
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    proxy_port = _get_warp_proxy_port(settings)
+
+    if _is_posix_host():
+        try:
+            subprocess.run(['groupadd', '-f', WARP_GROUP_NAME], capture_output=True, timeout=10)
+        except Exception:
+            pass
+        for cand in WARP_CLI_CANDIDATES:
+            if os.path.exists(cand) and not os.path.islink(cand):
+                try:
+                    os.chown(cand, 0, 0)
+                    os.chmod(cand, 0o750)
+                except OSError:
+                    pass
+        if os.path.isdir('/run/cloudflare-warp'):
+            try:
+                os.chown('/run/cloudflare-warp', 0, 0)
+                os.chmod('/run/cloudflare-warp', 0o750)
+            except OSError:
+                pass
+        sock_path = '/run/cloudflare-warp/warp_service'
+        if os.path.exists(sock_path):
+            try:
+                os.chown(sock_path, 0, 0)
+                os.chmod(sock_path, 0o660)
+            except OSError:
+                pass
+
+    users = _load_known_users(collector, db_path)
+    current_members = set(_read_group_members(WARP_GROUP_NAME))
+    allowed_uids: List[int] = []
+    synced: List[Dict[str, Any]] = []
+
+    for uname in sorted(users.keys()):
+        perms = get_user_platform_permissions(db_path, uname)
+        allowed = globally_on and bool(perms.get('platform_warp', False))
+        uid_val = int(users[uname].get('uid', 0) or 0)
+        if not uid_val:
+            uid_val, _, _ = _resolve_user_ids(uname)
+        if allowed and uid_val > 0:
+            allowed_uids.append(uid_val)
+
+        if _is_posix_host():
+            is_member = uname in current_members
+            try:
+                if allowed and not is_member:
+                    subprocess.run(['usermod', '-a', '-G', WARP_GROUP_NAME, uname], capture_output=True, timeout=10)
+                    current_members.add(uname)
+                    _refresh_user_process_groups(uname)
+                elif not allowed and is_member:
+                    subprocess.run(['gpasswd', '-d', uname, WARP_GROUP_NAME], capture_output=True, timeout=10)
+                    current_members.discard(uname)
+                    _refresh_user_process_groups(uname)
+            except Exception:
+                pass
+        synced.append({'username': uname, 'uid': uid_val, 'allowed': allowed, 'member': uname in current_members})
+
+    fw_ok, fw_detail = _apply_warp_nftables(proxy_port, globally_on, allowed_uids)
+    return {
+        'success': fw_ok,
+        'globally_enabled': globally_on,
+        'proxy_port': proxy_port,
+        'allowed_uids': sorted(set(allowed_uids)),
+        'firewall_state': fw_detail,
+        'synced_count': len(synced),
+        'users': synced,
+        **({'error': fw_detail} if not fw_ok else {}),
+    }
+
+
+def reconcile_warp_permissions(collector: Any, db_path: str) -> Dict[str, Any]:
+    """Heal warp-cli/socket mode, nftables UID rules, proxy mode/port, and service state."""
+    found = _find_warp_cli()
+    if not found or not _is_posix_host():
+        return {'success': True, 'repaired': False, 'reason': 'not_installed_or_non_posix'}
+
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    proxy_port = _get_warp_proxy_port(settings)
+    expected_uids = _get_expected_warp_uids(collector, db_path, globally_on)
+    drifted: List[str] = []
+
+    try:
+        mode_val, gid_val = _warp_bin_mode_gid(found)
+        if mode_val != 0o750 or gid_val != 0:
+            drifted.append(f'{found}:{oct(mode_val)}:{gid_val}')
+    except OSError:
+        pass
+
+    for path_str, expected_mode in (('/run/cloudflare-warp', 0o750), ('/run/cloudflare-warp/warp_service', 0o660)):
+        if os.path.exists(path_str):
+            try:
+                m_val, g_val = _warp_bin_mode_gid(path_str)
+                if m_val != expected_mode or g_val != 0:
+                    drifted.append(f'{path_str}:{oct(m_val)}:{g_val}')
+            except OSError:
+                pass
+
+    if not _is_warp_nft_active(proxy_port, globally_enabled=globally_on, allowed_uids=expected_uids):
+        drifted.append(f'nft:{WARP_NFT_TABLE}:missing_or_stale')
+
+    svc_st = _query_systemd_unit(WARP_SVC_UNIT)
+    if not globally_on:
+        if svc_st.get('active_state') == 'active':
+            drifted.append(f'service:{WARP_SVC_UNIT}:active_while_disabled')
+            subprocess.run(['systemctl', 'disable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=15)
+    else:
+        restarted_svc = False
+        if svc_st.get('active_state') != 'active':
+            drifted.append(f'service:{WARP_SVC_UNIT}:inactive')
+            subprocess.run(['systemctl', 'enable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=15)
+            restarted_svc = True
+            _wait_for_warp_socket(5.0)
+
+        _ensure_warp_registration(found)
+        cur_mode, cur_port = _get_warp_cli_settings(found)
+        if (cur_mode and cur_mode != 'proxy') or (cur_port is not None and cur_port != proxy_port) or restarted_svc:
+            if cur_mode and cur_mode != 'proxy':
+                drifted.append(f'warp_mode:{cur_mode}')
+            if cur_port is not None and cur_port != proxy_port:
+                drifted.append(f'warp_port:{cur_port}')
+            _run_warp_cli(found, ['mode', 'proxy'], timeout=12)
+            _run_warp_cli(found, ['proxy', 'port', str(proxy_port)], timeout=12)
+            _run_warp_cli(found, ['connect'], timeout=15)
+
+    if not drifted:
+        return {'success': True, 'repaired': False}
+
+    sync_res = sync_warp_os_permissions(collector, db_path)
+    if db_path and os.path.exists(db_path):
+        _record_audit(db_path, 'system', 'platform_warp_permissions_auto_healed', 'server', {'drifted': drifted})
+    return {'success': bool(sync_res.get('success', True)), 'repaired': True, 'drifted': drifted}
+
+
+def install_warp_engine(collector: Any, db_path: str, actor: str = 'admin') -> Dict[str, Any]:
+    """Install cloudflare-warp from official Cloudflare APT repo and configure safe Local Proxy mode."""
+    if not _is_posix_host():
+        return {'success': True, 'message': 'Simulated WARP install on Windows', 'status': get_warp_engine_status(collector, db_path)}
+
+    distro = _detect_distro()
+    if distro.get('family') not in ('debian', ''):
+        return {'success': False, 'error': f"Unsupported distro family '{distro.get('family')}' for cloudflare-warp APT installer."}
+
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    proxy_port = _get_warp_proxy_port(settings)
+    codename = (distro.get('codename') or '').strip() or 'noble'
+    apt_env = dict(os.environ)
+    apt_env['DEBIAN_FRONTEND'] = 'noninteractive'
+
+    try:
+        missing_prereqs = []
+        if not shutil.which('curl'):
+            missing_prereqs.append('curl')
+        if not shutil.which('gpg'):
+            missing_prereqs.append('gnupg')
+        if not _find_nft_bin():
+            missing_prereqs.append('nftables')
+        if missing_prereqs:
+            subprocess.run(['apt-get', 'update', '-y'], capture_output=True, timeout=60, env=apt_env)
+            subprocess.run(
+                ['apt-get', 'install', '-y', *missing_prereqs, 'ca-certificates'],
+                capture_output=True, timeout=90, env=apt_env,
+            )
+
+        _write_warp_apt_sources(codename)
+        subprocess.run(['apt-get', 'update', '-y'], capture_output=True, timeout=60, env=apt_env)
+        inst = subprocess.run(['apt-get', 'install', '-y', 'cloudflare-warp'], capture_output=True, text=True, timeout=110, env=apt_env)
+        if inst.returncode != 0:
+            return {'success': False, 'error': (inst.stderr or inst.stdout or 'apt-get install cloudflare-warp failed').strip()[:500]}
+
+        subprocess.run(['systemctl', 'enable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=20)
+        _wait_for_warp_socket(6.0)
+        bin_path = _find_warp_cli() or '/usr/bin/warp-cli'
+        # Configure safe proxy mode BEFORE connecting so host default routes are never altered.
+        reg_res = _ensure_warp_registration(bin_path)
+        if reg_res.returncode != 0:
+            return {'success': False, 'error': f'Failed registering WARP client: {(reg_res.stderr or reg_res.stdout).strip()[:300]}'}
+        mode_res = _run_warp_cli(bin_path, ['mode', 'proxy'], timeout=15)
+        if mode_res.returncode != 0:
+            return {'success': False, 'error': f'Failed setting WARP proxy mode: {(mode_res.stderr or mode_res.stdout).strip()[:300]}'}
+        port_res = _run_warp_cli(bin_path, ['proxy', 'port', str(proxy_port)], timeout=15)
+        if port_res.returncode != 0:
+            return {'success': False, 'error': f'Failed setting WARP proxy port: {(port_res.stderr or port_res.stdout).strip()[:300]}'}
+
+        if globally_on:
+            _run_warp_cli(bin_path, ['connect'], timeout=20)
+        else:
+            _run_warp_cli(bin_path, ['disconnect'], timeout=15)
+            subprocess.run(['systemctl', 'disable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=15)
+
+        _record_audit(db_path, actor, 'install_warp_engine', 'server', {'proxy_port': proxy_port, 'codename': codename})
+        return get_warp_engine_status(collector, db_path)
+    except Exception as exc:
+        return {'success': False, 'error': f'WARP installation failed: {exc}'}
+    finally:
+        if _find_warp_cli():
+            try:
+                sync_warp_os_permissions(collector, db_path)
+            except Exception:
+                pass
+
+
+def uninstall_warp_engine(collector: Any, db_path: str, actor: str = 'admin') -> Dict[str, Any]:
+    """Disconnect WARP, remove firewall rules, stop warp-svc, and purge cloudflare-warp package."""
+    if not _is_posix_host():
+        return {'success': True, 'message': 'Simulated WARP uninstall on Windows', 'status': get_warp_engine_status(collector, db_path)}
+
+    try:
+        bin_path = _find_warp_cli()
+        if bin_path:
+            try:
+                _run_warp_cli(bin_path, ['disconnect'], timeout=10)
+            except Exception:
+                pass
+        subprocess.run(['systemctl', 'disable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=20)
+        nft_bin = _find_nft_bin()
+        if nft_bin:
+            subprocess.run([nft_bin, 'delete', 'table', 'inet', WARP_NFT_TABLE], capture_output=True, timeout=8)
+        subprocess.run(['apt-get', 'purge', '-y', 'cloudflare-warp'], capture_output=True, timeout=180)
+        subprocess.run(['apt-get', 'autoremove', '-y'], capture_output=True, timeout=120)
+        _remove_warp_apt_sources()
+        _record_audit(db_path, actor, 'uninstall_warp_engine', 'server', {'status': 'purged'})
+        return get_warp_engine_status(collector, db_path)
+    except Exception as exc:
+        return {'success': False, 'error': f'WARP uninstall failed: {exc}'}
+
+
+def set_warp_global_toggle(collector: Any, db_path: str, actor: str, enabled: bool) -> Dict[str, Any]:
+    """Enable or disable Cloudflare WARP Proxy globally across the server."""
+    val = '1' if enabled else '0'
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('platform_warp_enabled', ?)", (val,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    settings = load_platform_settings(db_path)
+    proxy_port = _get_warp_proxy_port(settings)
+    bin_path = _find_warp_cli()
+
+    sync_res = sync_warp_os_permissions(collector, db_path)
+    if _is_posix_host() and bin_path:
+        if enabled:
+            subprocess.run(['systemctl', 'enable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=15)
+            _wait_for_warp_socket(5.0)
+            _ensure_warp_registration(bin_path)
+            _run_warp_cli(bin_path, ['mode', 'proxy'], timeout=12)
+            _run_warp_cli(bin_path, ['proxy', 'port', str(proxy_port)], timeout=12)
+            _run_warp_cli(bin_path, ['connect'], timeout=20)
+        else:
+            _run_warp_cli(bin_path, ['disconnect'], timeout=12)
+            subprocess.run(['systemctl', 'disable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=15)
+
+    _record_audit(db_path, actor, 'set_warp_global_toggle', 'server', {'enabled': enabled})
+    status = get_warp_engine_status(collector, db_path)
+    if not sync_res.get('success', True):
+        status['warning'] = sync_res.get('error', 'Firewall sync warning')
+    return status
+
+
+def save_warp_settings(
+    collector: Any,
+    db_path: str,
+    actor: str,
+    proxy_port: Any,
+    license_key: str = '',
+    reset_license: bool = False,
+) -> Dict[str, Any]:
+    """Validate and apply WARP proxy port and optional consumer WARP+ license key."""
+    port, err = _validate_warp_proxy_port(proxy_port, db_path)
+    if port is None:
+        return {'success': False, 'error': err}
+
+    clean_license = str(license_key or '').strip()
+    bin_path = _find_warp_cli()
+    settings_before = load_platform_settings(db_path)
+    globally_on = settings_before.get('platform_warp_enabled', '1') != '0'
+    license_flag = settings_before.get('platform_warp_license_configured', '0')
+
+    if _is_posix_host():
+        if (clean_license or reset_license) and not bin_path:
+            return {'success': False, 'error': 'Install Cloudflare WARP before configuring or resetting a license.'}
+        if (clean_license or reset_license) and not globally_on:
+            return {'success': False, 'error': 'Enable WARP Proxy globally before configuring or resetting a license.'}
+
+        if bin_path and globally_on:
+            # Validate/apply license BEFORE mutating proxy port to avoid port/SQLite desync on license rejection.
+            if reset_license:
+                _run_warp_cli(bin_path, ['disconnect'], timeout=10)
+                for step_args, step_err in (
+                    (['registration', 'delete'], 'Failed deleting existing WARP registration'),
+                    (['registration', 'new'], 'Failed creating Free WARP registration'),
+                    (['mode', 'proxy'], 'Failed setting WARP proxy mode after reset'),
+                    (['proxy', 'port', str(port)], 'Failed setting WARP proxy port after reset'),
+                    (['connect'], 'Failed reconnecting WARP after license reset'),
+                ):
+                    r_step = _run_warp_cli(bin_path, step_args, timeout=20)
+                    if r_step.returncode != 0:
+                        detail = (r_step.stderr or r_step.stdout or '').strip()[:250]
+                        return {'success': False, 'error': f'{step_err}: {detail}' if detail else step_err}
+                license_flag = '0'
+            else:
+                if clean_license:
+                    lic_res = _run_warp_cli(bin_path, ['registration', 'license', clean_license], timeout=20)
+                    if lic_res.returncode != 0:
+                        return {'success': False, 'error': f'WARP+ license rejected: {(lic_res.stderr or lic_res.stdout).strip()[:300]}'}
+                    license_flag = '1'
+                port_res = _run_warp_cli(bin_path, ['proxy', 'port', str(port)], timeout=15)
+                if port_res.returncode != 0:
+                    return {'success': False, 'error': f'Failed applying proxy port: {(port_res.stderr or port_res.stdout).strip()[:300]}'}
+    else:
+        if reset_license:
+            license_flag = '0'
+        elif clean_license:
+            license_flag = '1'
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('platform_warp_proxy_port', ?)", (str(port),))
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('platform_warp_license_configured', ?)", (license_flag,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    sync_warp_os_permissions(collector, db_path)
+    _record_audit(
+        db_path, actor, 'save_warp_settings', 'server',
+        {'proxy_port': port, 'license_updated': bool(clean_license), 'license_reset': bool(reset_license)},
+    )
+    status = get_warp_engine_status(collector, db_path)
+    status['success'] = True
+    return status
+
+
+def save_user_warp_permissions(collector: Any, db_path: str, admin_user: str, user_perms_map: Dict[str, Any]) -> Dict[str, Any]:
+    """Bulk or single account update for Cloudflare WARP Proxy permissions with immediate firewall sync."""
+    if not isinstance(user_perms_map, dict) or not user_perms_map:
+        return {'success': False, 'error': 'User permissions map required'}
+
+    now = int(time.time())
+    users = _load_known_users(collector, db_path)
+    applied: Dict[str, bool] = {}
+
+    conn = sqlite3.connect(db_path)
+    try:
+        for uname, raw_val in user_perms_map.items():
+            uname = str(uname).strip()
+            if uname not in users and uname != 'root':
+                continue
+            granted = 1 if str(raw_val) not in ('0', 'false', 'False', '') and raw_val is not False else 0
+            conn.execute(
+                """INSERT INTO account_permissions (username, permission, granted, updated_at, updated_by)
+                   VALUES (?, 'platform_warp', ?, ?, ?)
+                   ON CONFLICT(username, permission) DO UPDATE SET
+                     granted = excluded.granted, updated_at = excluded.updated_at, updated_by = excluded.updated_by""",
+                (uname, granted, now, admin_user),
+            )
+            applied[uname] = bool(granted)
+        conn.commit()
+    finally:
+        conn.close()
+
+    sync_warp_os_permissions(collector, db_path)
+    _record_audit(db_path, admin_user, 'save_user_warp_permissions', 'multiple', applied)
+    return {'success': True, 'applied': applied, 'status': get_warp_engine_status(collector, db_path)}
+
+
+def recheck_warp_csf_and_connect(collector: Any, db_path: str, actor: str = 'admin') -> Dict[str, Any]:
+    """Re-verify CSF outbound UDP rules, reconnect WARP if ready, and run live SOCKS5 trace."""
+    csf_st = get_warp_csf_egress_status()
+    steps: List[Dict[str, Any]] = [
+        {
+            'name': 'csf_egress',
+            'label': 'CSF Outbound UDP Ports (443, 2408, 4443, 8095, 8443)',
+            'passed': not csf_st.get('egress_blocked', False),
+            'detail': (
+                'All required WARP UDP ports open (or CSF not active)'
+                if not csf_st.get('egress_blocked')
+                else f"Missing UDP_OUT={','.join(csf_st.get('missing_udp_out', [])) or 'none'} UDP6_OUT={','.join(csf_st.get('missing_udp6_out', [])) or 'none'}"
+            ),
+        }
+    ]
+    if csf_st.get('egress_blocked'):
+        return {
+            'success': False,
+            'error': 'CSF firewall is blocking Cloudflare WARP outbound UDP ports. Update UDP_OUT/UDP6_OUT in Webuzo CSF UI and restart csf+lfd.',
+            'csf_egress': csf_st,
+            'steps': steps,
+            'status': get_warp_engine_status(collector, db_path),
+        }
+
+    bin_path = _find_warp_cli()
+    if not bin_path:
+        steps.append({'name': 'daemon', 'label': 'Cloudflare WARP Package', 'passed': False, 'detail': 'cloudflare-warp not installed'})
+        return {'success': False, 'error': 'Cloudflare WARP is not installed on this server.', 'csf_egress': csf_st, 'steps': steps}
+
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    if not globally_on:
+        steps.append({'name': 'policy', 'label': 'Global WARP Policy', 'passed': False, 'detail': 'Globally disabled by admin'})
+        return {'success': False, 'error': 'WARP Proxy is globally disabled. Enable it first.', 'csf_egress': csf_st, 'steps': steps}
+
+    proxy_port = _get_warp_proxy_port(settings)
+    connected = True
+    if _is_posix_host():
+        subprocess.run(['systemctl', 'enable', '--now', WARP_SVC_UNIT], capture_output=True, timeout=15)
+        _wait_for_warp_socket(5.0)
+        _ensure_warp_registration(bin_path)
+        _run_warp_cli(bin_path, ['mode', 'proxy'], timeout=12)
+        _run_warp_cli(bin_path, ['proxy', 'port', str(proxy_port)], timeout=12)
+        sync_warp_os_permissions(collector, db_path)
+        _run_warp_cli(bin_path, ['connect'], timeout=20)
+        connected = False
+        for _ in range(10):
+            sp = _run_warp_cli(bin_path, ['status'], timeout=5)
+            if _parse_warp_status_output((sp.stdout or '') + '\n' + (sp.stderr or ''))['connected']:
+                connected = True
+                break
+            time.sleep(1.0)
+
+    steps.append({
+        'name': 'tunnel',
+        'label': f'WARP Daemon & Proxy Tunnel (127.0.0.1:{proxy_port})',
+        'passed': connected,
+        'detail': 'Connected in Proxy mode' if connected else 'Tunnel did not reach Connected state within 10s',
+    })
+
+    trace_res = run_user_warp_test('root', db_path, is_admin=True)
+    steps.append({
+        'name': 'trace',
+        'label': 'Live Cloudflare Trace (warp=on)',
+        'passed': bool(trace_res.get('success')),
+        'detail': (
+            f"warp={trace_res.get('warp_state', 'on')} · IP {trace_res.get('exit_ip', '-')}"
+            + (f" ({trace_res.get('colo')})" if trace_res.get('colo') else '')
+            if trace_res.get('success')
+            else (trace_res.get('error') or trace_res.get('raw_error') or 'Proxy trace failed')
+        ),
+    })
+
+    _record_audit(db_path, actor, 'recheck_warp_csf_and_connect', 'server', {'success': bool(trace_res.get('success')), 'connected': connected})
+    return {
+        'success': bool(trace_res.get('success')),
+        'csf_egress': csf_st,
+        'connected': connected,
+        'trace': trace_res,
+        'steps': steps,
+        'status': get_warp_engine_status(collector, db_path),
+        **({'error': trace_res.get('error') or trace_res.get('raw_error') or 'WARP tunnel test failed'} if not trace_res.get('success') else {}),
+    }
+
+
+def get_user_warp_info(collector: Any, db_path: str, username: str) -> Dict[str, Any]:
+    """Return enduser view of Cloudflare WARP Proxy availability, permissions, and endpoint."""
+    perms = get_user_platform_permissions(db_path, username)
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    permitted = bool(perms.get('platform_warp', False))
+    proxy_port = _get_warp_proxy_port(settings)
+    license_configured = settings.get('platform_warp_license_configured', '0') == '1'
+    bin_path = _find_warp_cli()
+    installed = bool(bin_path)
+    connected = False
+    if installed and _is_posix_host():
+        try:
+            sp = _run_warp_cli(bin_path, ['status'], timeout=5)
+            connected = _parse_warp_status_output((sp.stdout or '') + '\n' + (sp.stderr or ''))['connected']
+        except Exception:
+            connected = False
+    elif installed:
+        connected = globally_on
+
+    return {
+        'success': True,
+        'installed': installed,
+        'connected': connected,
+        'globally_enabled': globally_on,
+        'account_permitted': permitted,
+        'effective_allowed': globally_on and permitted,
+        'proxy_host': '127.0.0.1',
+        'proxy_port': proxy_port,
+        'proxy_url': f'socks5h://127.0.0.1:{proxy_port}',
+        'account_type': 'WARP+' if license_configured else 'Free WARP',
+        'firewall_isolated': True,
+    }
+
+
+def run_user_warp_test(username: str, db_path: str, is_admin: bool = False) -> Dict[str, Any]:
+    """Verify SOCKS5 proxy reachability and `warp=on` trace under target Linux account."""
+    perms = get_user_platform_permissions(db_path, username)
+    settings = load_platform_settings(db_path)
+    globally_on = settings.get('platform_warp_enabled', '1') != '0'
+    proxy_port = _get_warp_proxy_port(settings)
+    allowed = is_admin or (globally_on and bool(perms.get('platform_warp', False)))
+
+    if not allowed:
+        return {
+            'success': False,
+            'error': 'Cloudflare WARP Proxy access is disabled for this account by administrator policy.',
+        }
+
+    if not _find_warp_cli():
+        return {'success': False, 'error': 'Cloudflare WARP is not installed on this server.'}
+
+    if not _is_posix_host():
+        return {
+            'success': True,
+            'duration_sec': 0.14,
+            'warp_state': 'on',
+            'exit_ip': '104.28.0.1',
+            'loc': 'SG',
+            'colo': 'SIN',
+            'proxy_url': f'socks5h://127.0.0.1:{proxy_port}',
+            'output_snippet': 'ip=104.28.0.1\nloc=SG\nwarp=on\ncolo=SIN',
+            'exit_code': 0,
+        }
+
+    t0 = time.time()
+    try:
+        inner_cmd = f'curl -sS --max-time 12 --socks5-hostname 127.0.0.1:{proxy_port} https://www.cloudflare.com/cdn-cgi/trace'
+        if shutil.which('systemd-run'):
+            unit = f'uniselv-warp-test-{int(time.time() * 1000) % 100000}'
+            cmd = [
+                'systemd-run', '--quiet', f'--unit={unit}', '--pipe', '--wait', '--collect',
+                '-p', 'MemoryMax=256M', '-p', 'TasksMax=32',
+                '--', 'su', '-', username, '-s', '/bin/bash', '-c', inner_cmd,
+            ]
+        else:
+            cmd = ['su', '-', username, '-s', '/bin/bash', '-c', inner_cmd]
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        duration = round(time.time() - t0, 3)
+        out = (proc.stdout or '').strip()
+        err = (proc.stderr or '').strip()
+        trace = _parse_cf_trace(out)
+        warp_val = trace.get('warp', '').lower()
+        ok = proc.returncode == 0 and warp_val in ('on', 'plus')
+        return {
+            'success': ok,
+            'duration_sec': duration,
+            'warp_state': warp_val or 'off',
+            'exit_ip': trace.get('ip', ''),
+            'loc': trace.get('loc', ''),
+            'colo': trace.get('colo', ''),
+            'proxy_url': f'socks5h://127.0.0.1:{proxy_port}',
+            'output_snippet': out[:300] if ok else (err[:300] or out[:300] or 'WARP trace returned warp=off'),
+            'exit_code': proc.returncode,
+            'raw_error': '' if ok else (err or 'WARP proxy verification failed'),
+        }
+    except subprocess.TimeoutExpired:
+        return {'success': False, 'duration_sec': round(time.time() - t0, 3), 'error': 'WARP test timed out (exceeded 20s)'}
+    except Exception as exc:
+        return {'success': False, 'error': str(exc)}
+
+
 def run_enduser_service_test(collector: Any, db_path: str, username: str, service: str = 'all', params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Run an enduser-scoped live health, containment and functionality test for one or all of the 8 modern services:
@@ -4637,6 +5933,63 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
             }
         }
 
+    def _test_warp() -> Dict[str, Any]:
+        warp_info = get_user_warp_info(collector, db_path, username)
+        is_all = service not in ('warp',)
+        if is_all and (not warp_info.get('installed') or not warp_info.get('effective_allowed')):
+            return {
+                'service': 'warp',
+                'title': 'Cloudflare WARP Proxy',
+                'success': True,
+                'skipped': True,
+                'latency_ms': 0.0,
+                'steps': [
+                    {
+                        'name': 'policy',
+                        'label': 'WARP Proxy Availability',
+                        'passed': True,
+                        'detail': 'Skipped (WARP not installed or not permitted for this account)',
+                    }
+                ],
+                'details': warp_info,
+            }
+
+        res = run_user_warp_test(username, db_path, is_admin=False)
+        steps = [
+            {
+                'name': 'permission',
+                'label': 'Account Permission & Global Policy',
+                'passed': bool(warp_info.get('effective_allowed')),
+                'detail': 'Permitted' if warp_info.get('effective_allowed') else 'Disabled by administrator policy',
+            },
+            {
+                'name': 'trace',
+                'label': f"SOCKS5 Proxy Trace ({warp_info.get('proxy_url', 'socks5h://127.0.0.1:40000')})",
+                'passed': bool(res.get('success')),
+                'detail': (
+                    f"warp={res.get('warp_state', 'on')} · IP {res.get('exit_ip', '-')}"
+                    + (f" ({res.get('colo')})" if res.get('colo') else '')
+                    if res.get('success')
+                    else (res.get('error') or res.get('raw_error') or 'Trace failed')
+                ),
+            },
+        ]
+        return {
+            'service': 'warp',
+            'title': 'Cloudflare WARP Proxy',
+            'success': bool(res.get('success')),
+            'skipped': False,
+            'latency_ms': round(float(res.get('duration_sec', 0)) * 1000, 1),
+            'steps': steps,
+            'details': {
+                'proxy_url': warp_info.get('proxy_url'),
+                'exit_ip': res.get('exit_ip', ''),
+                'warp_state': res.get('warp_state', ''),
+                'colo': res.get('colo', ''),
+                'output_snippet': res.get('output_snippet', ''),
+            },
+        }
+
     tests_map = {
         'redis': _test_redis,
         'supervisor': _test_supervisor,
@@ -4645,7 +5998,8 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
         'reverb': _test_reverb,
         'scheduler': _test_scheduler,
         'chrome': _test_chrome,
-        'openswoole': _test_openswoole
+        'openswoole': _test_openswoole,
+        'warp': _test_warp,
     }
 
     if service in tests_map:
@@ -4669,6 +6023,73 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
             'results': results,
             'timestamp': int(time.time())
         }
+
+
+def _build_warp_impl_block(db_path: str, chrome_bin: str) -> Dict[str, Any]:
+    """Build copy-ready WARP SOCKS5 proxy configuration and multi-language snippets."""
+    settings = load_platform_settings(db_path)
+    proxy_port = _get_warp_proxy_port(settings)
+    proxy_url = f'socks5h://127.0.0.1:{proxy_port}'
+    chrome_proxy = f'socks5://127.0.0.1:{proxy_port}'
+    return {
+        'title': 'Cloudflare WARP Proxy (SOCKS5)',
+        'proxy_host': '127.0.0.1',
+        'proxy_port': proxy_port,
+        'proxy_url': proxy_url,
+        'env': {
+            'WARP_PROXY_URL': proxy_url,
+        },
+        'fields': [
+            {'key': 'WARP_PROXY_URL', 'label': 'SOCKS5 Proxy URL (Remote DNS)', 'value': proxy_url, 'help': 'Use socks5h:// so DNS lookups also resolve through Cloudflare WARP'},
+            {'key': 'PROXY_HOST', 'label': 'Local Loopback Host', 'value': '127.0.0.1', 'help': 'Isolated local SOCKS5 listener'},
+            {'key': 'PROXY_PORT', 'label': 'WARP Proxy Port', 'value': str(proxy_port), 'help': 'UID-firewalled per-account access port'},
+        ],
+        'env_snippet': f'WARP_PROXY_URL={proxy_url}',
+        'laravel_snippet': (
+            "use Illuminate\\Support\\Facades\\Http;\n\n"
+            "$response = Http::withOptions([\n"
+            "    'proxy' => env('WARP_PROXY_URL', '" + proxy_url + "'),\n"
+            "    'timeout' => 15,\n"
+            "])->get('https://www.cloudflare.com/cdn-cgi/trace');"
+        ),
+        'curl_snippet': (
+            "$ch = curl_init('https://www.cloudflare.com/cdn-cgi/trace');\n"
+            "curl_setopt_array($ch, [\n"
+            "    CURLOPT_RETURNTRANSFER => true,\n"
+            "    CURLOPT_PROXY => '127.0.0.1:" + str(proxy_port) + "',\n"
+            "    CURLOPT_PROXYTYPE => CURLPROXY_SOCKS5_HOSTNAME,\n"
+            "    CURLOPT_TIMEOUT => 15,\n"
+            "]);\n"
+            "$trace = curl_exec($ch);"
+        ),
+        'node_snippet': (
+            "// npm install axios socks-proxy-agent\n"
+            "const axios = require('axios');\n"
+            "const { SocksProxyAgent } = require('socks-proxy-agent');\n\n"
+            "const agent = new SocksProxyAgent('" + proxy_url + "');\n"
+            "const res = await axios.get('https://www.cloudflare.com/cdn-cgi/trace', {\n"
+            "    httpAgent: agent,\n"
+            "    httpsAgent: agent,\n"
+            "});"
+        ),
+        'chrome_snippet': (
+            "const puppeteer = require('puppeteer-core');\n\n"
+            "const browser = await puppeteer.launch({\n"
+            f"    executablePath: '{chrome_bin}',\n"
+            "    args: [\n"
+            f"        '--proxy-server={chrome_proxy}',\n"
+            "        '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'\n"
+            "    ]\n"
+            "});"
+        ),
+        'python_snippet': (
+            "# pip install requests[socks]\n"
+            "import requests\n\n"
+            "proxies = {'http': '" + proxy_url + "', 'https': '" + proxy_url + "'}\n"
+            "r = requests.get('https://www.cloudflare.com/cdn-cgi/trace', proxies=proxies, timeout=15)\n"
+            "print(r.text)"
+        ),
+    }
 
 
 def get_enduser_implementation_data(collector: Any, db_path: str, username: str) -> Dict[str, Any]:
@@ -4864,7 +6285,8 @@ def get_enduser_implementation_data(collector: Any, db_path: str, username: str)
             ],
             'env_snippet': f"OCTANE_SERVER=swoole\nOCTANE_PORT={octane_port}\nOCTANE_WORKERS=2\nOCTANE_TASK_WORKERS=1",
             'artisan_cmd': f"{php_bin} {home_path}/public_html/artisan octane:start --server=swoole --host=127.0.0.1 --port={octane_port} --workers=2"
-        }
+        },
+        'warp': _build_warp_impl_block(db_path, chrome_bin)
     }
 
 

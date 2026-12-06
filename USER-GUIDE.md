@@ -138,11 +138,12 @@ The **Help & About** tab provides an integrated guide directly within the Enduse
 
 ---
 
-## 8. Modern 8-Services Testing & Zero-Terminal Laravel Deployment
+## 8. Modern 9-Services Testing & Zero-Terminal Laravel Deployment
 
-The **App Services & Tools** tab gives endusers an interactive control and testing hub for 8 modern backend services:
-1. **Interactive 8-Services Grid:** Real-time diagnostic cards for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, and OpenSwoole/RoadRunner.
-2. **1-Click "Test All 8 Services":** Click the test button to run concurrent diagnostics across all services with instant `VERIFIED ACTIVE ✓` visual state transitions.
-3. **Copy-Ready Configuration & Developer Guides:** The `#help` tab contains 100% technical English documentation with copy-paste `.env` settings, Supervisor daemon definitions, and step-by-step guidance.
-4. **Zero-Terminal Framework Integration:** Configure and connect your Laravel or PHP applications directly using the provided environment variables, socket paths, and supervisor configurations without requiring SSH access or manual terminal commands.
+The **App Services & Tools** tab gives endusers an interactive control and testing hub for 9 modern backend services:
+1. **Interactive 9-Services Grid:** Real-time diagnostic cards for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, OpenSwoole/RoadRunner, and **Cloudflare WARP Local SOCKS5 Proxy** (`socks5h://127.0.0.1:40000`).
+2. **1-Click "Test All 9 Services":** Click the test button to run concurrent diagnostics across all services with instant `VERIFIED ACTIVE ✓` (or `SKIPPED (OPTIONAL)` for services not enabled on your account) visual state transitions.
+3. **Cloudflare WARP Local Proxy Integration:** When permitted by your administrator, your account UID is authorized in kernel `nftables` (`table inet uniselv_warp`) to connect directly to `127.0.0.1:<warp_port>` (default `40000`) for outbound HTTP, scraper, and Headless Chrome traffic (`--proxy-server="socks5://127.0.0.1:40000"`) without requiring a separate VPS. Use **Copy Complete .env** to export `WARP_PROXY_URL` alongside Laravel/Guzzle, cURL, Node.js, Puppeteer + Chrome, and Python snippets.
+4. **Copy-Ready Configuration & Developer Guides:** The **Help & About** tab contains 100% technical English documentation with copy-paste `.env` settings, Supervisor daemon definitions, WARP integration examples, and step-by-step guidance.
+5. **Zero-Terminal Framework Integration:** Configure and connect your Laravel or PHP applications directly using the provided environment variables, socket paths, proxy endpoints, and supervisor configurations without requiring SSH access or manual terminal commands.
 

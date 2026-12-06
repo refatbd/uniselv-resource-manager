@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: UNISELV Resource Manager
-Version: 1.6.2
+Version: 1.6.3
 Description: Enterprise Resource Management, Cgroups v2 Isolation, Real-Time Monitoring & Telemetry for Webuzo.
 Author: Refat Rahman
 Author URI: https://refat.ovh
@@ -438,7 +438,8 @@ function uniselv_resman_admin() {
             'platform_supervisor_action', 'save_user_platform_permissions',
             'save_laravel_service', 'control_laravel_service', 'truncate_app_log',
             'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
-            'install_chrome_engine', 'uninstall_chrome_engine', 'set_chrome_global_toggle', 'sync_chrome_permissions', 'run_admin_chrome_test', 'save_user_chrome_permissions'
+            'install_chrome_engine', 'uninstall_chrome_engine', 'set_chrome_global_toggle', 'sync_chrome_permissions', 'run_admin_chrome_test', 'save_user_chrome_permissions',
+            'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings', 'sync_warp_permissions', 'run_admin_warp_test', 'save_user_warp_permissions', 'test_warp_csf_and_connect'
         ];
         
         if (in_array($subact, $mutation_actions)) {
@@ -541,7 +542,17 @@ function uniselv_resman_admin() {
             'set_chrome_global_toggle' => 'set_chrome_global_toggle',
             'sync_chrome_permissions' => 'sync_chrome_permissions',
             'run_admin_chrome_test' => 'run_admin_chrome_test',
-            'save_user_chrome_permissions' => 'save_user_chrome_permissions'
+            'save_user_chrome_permissions' => 'save_user_chrome_permissions',
+            'get_warp_status' => 'get_warp_status',
+            'install_warp_engine' => 'install_warp_engine',
+            'uninstall_warp_engine' => 'uninstall_warp_engine',
+            'set_warp_global_toggle' => 'set_warp_global_toggle',
+            'save_warp_settings' => 'save_warp_settings',
+            'sync_warp_permissions' => 'sync_warp_permissions',
+            'run_admin_warp_test' => 'run_admin_warp_test',
+            'save_user_warp_permissions' => 'save_user_warp_permissions',
+            'test_warp_csf_and_connect' => 'test_warp_csf_and_connect',
+            'get_server_port_inventory' => 'get_server_port_inventory'
         ];
 
         if (isset($action_map[$subact])) {
@@ -555,10 +566,13 @@ function uniselv_resman_admin() {
                 'platform_redis_action', 'platform_enforce_runtimes', 'platform_supervisor_action',
                 'save_user_platform_permissions', 'control_laravel_service', 'save_laravel_service',
                 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy',
-                'kill_stuck_cli_processes', 'install_chrome_engine', 'uninstall_chrome_engine', 'run_admin_chrome_test'
+                'kill_stuck_cli_processes', 'install_chrome_engine', 'uninstall_chrome_engine', 'run_admin_chrome_test',
+                'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings',
+                'sync_warp_permissions', 'save_user_warp_permissions', 'run_admin_warp_test', 'test_warp_csf_and_connect'
             ];
             $is_long = in_array($subact, $long_ops, true);
-            $ipc_timeout = $is_long ? 90 : 20;
+            $is_pkg_op = in_array($subact, ['install_warp_engine', 'uninstall_warp_engine', 'install_chrome_engine', 'uninstall_chrome_engine'], true);
+            $ipc_timeout = $is_pkg_op ? 120 : ($is_long ? 90 : 20);
             if ($is_long && function_exists('set_time_limit')) {
                 @set_time_limit(max(90, $ipc_timeout + 15));
             }
@@ -610,13 +624,13 @@ function uniselv_resman_admin_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.2' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.3' . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.2' . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.3' . '"></script>';
 
     echo '<div class="uniselv-container" id="uniselv-main-container">';
     echo '<script>(function(){try{var t=localStorage.getItem("uniselv_theme")||"light";document.getElementById("uniselv-main-container").setAttribute("data-theme",t);}catch(e){}})();</script>';
@@ -1874,6 +1888,7 @@ Do not use the customer port (2003). An unattended external provider route has n
                             <option value="platform_laravel_scheduler">platform_laravel_scheduler</option>
                             <option value="platform_supervisor">platform_supervisor</option>
                             <option value="platform_chrome">platform_chrome</option>
+                            <option value="platform_warp">platform_warp</option>
                         </select>
                         <select id="perm-grant-select" class="uniselv-form-input" style="width: 110px; font-size: 0.84rem;">
                             <option value="1">Allow</option>
@@ -2439,7 +2454,7 @@ function uniselv_resman_enduser() {
         if (in_array($subact, ['stop_process', 'mark_notification', 'save_laravel_service', 'control_laravel_service',
             'enduser_redis_action', 'truncate_app_log', 'sync_laravel_workers',
             'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
-            'enduser_chrome_test', 'enduser_chrome_kill', 'service_test'])) {
+            'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test'])) {
             uniselv_verify_csrf($current_user);
         }
 
@@ -2467,11 +2482,12 @@ function uniselv_resman_enduser() {
             'kill_stuck_cli_processes' => 'kill_stuck_cli_processes',
             'enduser_chrome_test' => 'enduser_chrome_test',
             'enduser_chrome_kill' => 'enduser_chrome_kill',
+            'enduser_warp_test' => 'enduser_warp_test',
             'service_test' => 'enduser_service_test'
         ];
 
         if (isset($action_map[$subact])) {
-            $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'service_test'];
+            $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test'];
             $is_long = in_array($subact, $long_ops, true);
             $ipc_timeout = $is_long ? 60 : 20;
             if ($is_long && function_exists('set_time_limit')) {
@@ -2517,13 +2533,13 @@ function uniselv_resman_enduser_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.2' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.3' . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.2' . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.3' . '"></script>';
 
     echo '<div class="uniselv-container" id="uniselv-main-container">';
     echo '<script>(function(){try{var t=localStorage.getItem("uniselv_theme")||"light";document.getElementById("uniselv-main-container").setAttribute("data-theme",t);}catch(e){}})();</script>';
@@ -2894,6 +2910,13 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         }
     }
     $chrome_age_formatted = $chrome_max_age > 0 ? (floor($chrome_max_age / 60) . 'm ' . ($chrome_max_age % 60) . 's') : 'Idle on-demand';
+    $warp_info = isset($dash['warp']) ? $dash['warp'] : [];
+    $warp_installed = !empty($warp_info['installed']);
+    $warp_ok = $warp_installed && !empty($warp_info['effective_allowed']);
+    $warp_connected = $warp_installed && !empty($warp_info['connected']);
+    $warp_proxy_url = htmlspecialchars((string)($warp_info['proxy_url'] ?? 'socks5h://127.0.0.1:40000'), ENT_QUOTES, 'UTF-8');
+    $warp_port = (int)($warp_info['proxy_port'] ?? 40000);
+    $warp_tier = htmlspecialchars((string)($warp_info['account_type'] ?? 'Free WARP'), ENT_QUOTES, 'UTF-8');
 
     echo '<!-- PHP Workers & Optimization Guidance (U10, U16, U17) -->
     <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; margin-top: 20px;">
@@ -3001,6 +3024,42 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
             <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.switchTab(\'services\')">⚙️ Advanced Hub</button>
         </div>
         <div id="eu-chrome-test-output-dash" style="margin-top: 10px;"></div>
+    </div>
+
+    <!-- Column 4: Cloudflare WARP Local Proxy Hub -->
+    <div class="uniselv-card" id="uniselv-card-warp-summary">
+        <div class="uniselv-card-header" style="margin-bottom: 12px;">
+            <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color: #f97316;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/></svg>
+                Cloudflare WARP Proxy Hub
+            </h5>
+            <span class="uniselv-badge ' . ($warp_ok ? 'badge-normal' : 'badge-warning') . '" id="uniselv-badge-warp-status">
+                ' . ($warp_ok ? 'ACTIVE &amp; PERMITTED' : ($warp_installed ? 'RESTRICTED' : 'NOT INSTALLED')) . '
+            </span>
+        </div>
+        <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 14px;">Dedicated UID-firewalled Cloudflare WARP SOCKS5 proxy for outbound API, scraping, and headless browser requests without needing a VPS.</p>
+
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; text-align: center;">
+            <div style="background: var(--uniselv-bg-subtle); padding: 10px; border-radius: 8px; border: 1px solid var(--uniselv-border);">
+                <div style="font-size: 0.8rem; color: var(--uniselv-text-muted);">Tunnel State</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: ' . ($warp_connected ? '#16a34a' : '#64748b') . '; margin-top: 2px;" id="uniselv-val-warp-conn">' . ($warp_connected ? 'CONNECTED' : ($warp_installed ? 'STANDBY' : 'OFFLINE')) . '</div>
+            </div>
+            <div style="background: var(--uniselv-bg-subtle); padding: 10px; border-radius: 8px; border: 1px solid var(--uniselv-border);">
+                <div style="font-size: 0.8rem; color: var(--uniselv-text-muted);">SOCKS5 Port</div>
+                <div style="font-size: 1.05rem; font-weight: 700; color: #ea580c; font-family: monospace;" id="uniselv-val-warp-port">127.0.0.1:' . $warp_port . '</div>
+            </div>
+            <div style="background: var(--uniselv-bg-subtle); padding: 10px; border-radius: 8px; border: 1px solid var(--uniselv-border);">
+                <div style="font-size: 0.8rem; color: var(--uniselv-text-muted);">Account Tier</div>
+                <div style="font-size: 0.88rem; font-weight: 700; color: var(--uniselv-text-main); margin-top: 4px;" id="uniselv-val-warp-tier">' . $warp_tier . '</div>
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.runEnduserWarpTest(this)" ' . ($warp_ok ? '' : 'disabled') . '>🧪 Test WARP</button>
+            <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.copyToClipboard(\'' . $warp_proxy_url . '\', this, \'Copied! ✓\')" ' . ($warp_ok ? '' : 'disabled') . '>📋 Copy Proxy URL</button>
+            <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.switchTab(\'services\')">⚙️ Snippets &amp; Setup</button>
+        </div>
+        <div id="eu-warp-test-output-dash" style="margin-top: 10px;"></div>
     </div>
     </div>';
 

@@ -170,3 +170,26 @@ The agent implements an idempotent webhook ingestion pipeline for external billi
   - Incoming requests verify the `idempotency_key` against `audit_log`.
   - If a matching key was processed within the last 24 hours, the agent skips execution and returns the original cached success response.
   - Eliminates duplicate plan migrations caused by network timeouts or billing gateway retries.
+
+---
+
+## 7. Cloudflare WARP Local SOCKS5 Proxy & Kernel UID Isolation
+
+UNISELV Resource Manager (`v1.6.3`) provisions `cloudflare-warp` strictly in **Local SOCKS5 Proxy Mode** (`warp-cli mode proxy`, `127.0.0.1:40000` default) rather than system-wide VPN tunnel mode so host routing tables (`ens3`), Webuzo control ports, SSH, and unrelated websites incur zero routing changes or overhead.
+
+- **Binary, Socket & Environment Boundary:**
+  - `/usr/bin/warp-cli` (`0750 root:root`) and `/run/cloudflare-warp` restrict CLI mutations and daemon IPC to `root` and `uniselv-warp` governance paths.
+  - All agent calls strip systemd's injected `RUNTIME_DIRECTORY` via `_warp_cli_env()` so `warp-cli` resolves `/run/cloudflare-warp` reliably when invoked from `uniselv-resman-agent.service`.
+- **Kernel `nftables` UID Firewall (`table inet uniselv_warp`):**
+  - Atomically applied rules on loopback (`lo`) allow destination connections to the configured WARP SOCKS5 port only for `skuid 0` (`root`) and accounts with effective `platform_warp` permission, returning explicit TCP resets to unprivileged or unpermitted UIDs.
+  - Startup and 5-minute daemon reconciliation (`reconcile_warp_permissions()`) repair service/mode/UID drift while strictly respecting intentional global disable (`platform_warp_enabled=0`).
+
+---
+
+## 8. CSF Egress Diagnostics & Dynamic Host Port Inventory
+
+- **CSF Outbound UDP Audit (`get_warp_csf_egress_status` / `recheck_warp_csf_and_connect`):**
+  - Parses `/etc/csf/csf.conf` (`TESTING`, `UDP_OUT`, `UDP6_OUT`) to verify whether Cloudflare WARP endpoints (`443,2408,4443,8095,8443`) are permitted when CSF enforces strict egress filtering (`OUTPUT DROP`), surfaces exact Webuzo CSF UI remediation steps in Admin `1C`, and executes a 3-step live tunnel verification (`cdn-cgi/trace` `warp=on`).
+- **Dynamic Server & Plugin Port Inventory (`get_server_port_inventory`):**
+  - Combines live kernel socket enumeration (`ss -H -tulnp`) with SQLite `account_ports` and WARP proxy configuration to classify every listening port (`Webuzo Panel`, `UNISELV Plugin`, `Web Server`, `Database / Cache`, `Mail`, `System / SSH`) and detect conflicts (`conflicts[]`).
+  - `ensure_account_port_allocation()` and `_validate_warp_proxy_port()` consult live listening sockets so newly allocated tenant/service ports never collide with services already bound on the VPS.
