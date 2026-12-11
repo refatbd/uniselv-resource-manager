@@ -549,7 +549,7 @@ defaults = [
     ('report_recipient', 'system_admin'),
     ('brand_name', 'UNISELV Resource Manager'),
     ('brand_locale', 'en'),
-    ('openswoole_auto_install_new_php', '1'),
+    ('openswoole_auto_install_new_php', '0'),
     ('openswoole_enforcement_mode', 'enforce'),
     ('openswoole_strict_cgroup', '1'),
     ('openswoole_worker_rss_mib', '128'),

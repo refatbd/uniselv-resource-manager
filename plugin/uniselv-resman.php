@@ -31,7 +31,7 @@ function uniselv_get_i18n_dict() {
             'telemetry_live' => 'Live telemetry',
             'telemetry_stale' => 'Stale telemetry',
             'telemetry_offline' => 'Telemetry offline',
-            'telemetry_waiting' => 'Waiting for telemetry',
+            'telemetry_waiting' => 'Waiting for live data',
             'telemetry_last_sample' => 'Last sample',
             'chart_sample' => 'Inspect sample',
             'chart_cpu' => 'CPU usage',
@@ -46,11 +46,14 @@ function uniselv_get_i18n_dict() {
             'brand_subtitle' => 'Server telemetry and resource limits',
             'server_overview' => 'Server Overview',
             'all_accounts' => 'All Accounts',
-            'user_analytics' => 'User Analytics & Snapshots',
-            'audit' => 'Configured vs Effective Audit',
-            'golden_shield' => 'Golden Shield Governance',
-            'system_health' => 'System & Agent Health',
-            'capacity_planning' => 'Capacity & Oversell',
+            'user_analytics' => 'Account Usage',
+            'audit' => 'Limits Check',
+            'golden_shield' => 'Server Protection',
+            'system_health' => 'System Health',
+            'settings_tab' => 'Settings',
+            'simple_view' => 'Simple view',
+            'full_view' => 'Full view',
+            'capacity_planning' => 'Capacity Planning',
             'scheduled_reports' => 'Scheduled Reports',
             'branding_locale' => 'Branding & Billing',
             'package_mappings' => 'Package Mappings',
@@ -74,7 +77,7 @@ function uniselv_get_i18n_dict() {
             'maintenance_mode' => 'Maintenance Mode',
             'enable_maintenance' => 'Enable Maintenance Mode',
             'disable_maintenance' => 'Disable Maintenance Mode',
-            'schedule_automation' => 'Automated Schedule Configuration & Recurrence (A16)',
+            'schedule_automation' => 'Report Schedule',
             'export_report' => 'Export Support Report',
             'quick_stats' => 'Quick Telemetry',
             'cpu_usage' => 'CPU Quota & Usage',
@@ -136,11 +139,14 @@ function uniselv_get_i18n_dict() {
             'brand_subtitle' => 'সার্ভারের ব্যবহার ও রিসোর্স সীমা',
             'server_overview' => 'সার্ভার ওভারভিউ',
             'all_accounts' => 'সকল একাউন্ট',
-            'user_analytics' => 'ইউজার অ্যানালিটিক্স ও স্ন্যাপশট',
-            'audit' => 'কনফিগারড বনাম কার্যকর অডিট',
-            'golden_shield' => 'গোল্ডেন শিল্ড গভর্নেন্স',
-            'system_health' => 'সিস্টেম ও এজেন্ট স্বাস্থ্য',
-            'capacity_planning' => 'ক্যাপাসিটি ও ওভারসেল',
+            'user_analytics' => 'একাউন্টের ব্যবহার',
+            'audit' => 'সীমা যাচাই',
+            'golden_shield' => 'সার্ভার সুরক্ষা',
+            'system_health' => 'সিস্টেমের অবস্থা',
+            'settings_tab' => 'সেটিংস',
+            'simple_view' => 'সহজ ভিউ',
+            'full_view' => 'সম্পূর্ণ ভিউ',
+            'capacity_planning' => 'ক্যাপাসিটি পরিকল্পনা',
             'scheduled_reports' => 'শিডিউলড রিপোর্ট',
             'branding_locale' => 'ব্র্যান্ডিং ও বিলিং',
             'package_mappings' => 'প্যাকেজ ম্যাপিং',
@@ -164,7 +170,7 @@ function uniselv_get_i18n_dict() {
             'maintenance_mode' => 'রক্ষণাবেক্ষণ মোড',
             'enable_maintenance' => 'রক্ষণাবেক্ষণ মোড সক্রিয় করুন',
             'disable_maintenance' => 'রক্ষণাবেক্ষণ মোড নিষ্ক্রিয় করুন',
-            'schedule_automation' => 'স্বয়ংক্রিয় শিডিউল কনফিগারেশন ও পুনরাবৃত্তি (A16)',
+            'schedule_automation' => 'স্বয়ংক্রিয় শিডিউল কনফিগারেশন ও পুনরাবৃত্তি',
             'export_report' => 'সাপোর্ট রিপোর্ট এক্সপোর্ট',
             'quick_stats' => 'কুইক টেলিমেট্রি',
             'cpu_usage' => 'সিপিইউ ব্যবহার ও কোটা',
@@ -472,6 +478,7 @@ function uniselv_resman_admin() {
             'save_package_mapping' => 'save_package_mapping',
             'delete_package_mapping' => 'delete_package_mapping',
             'get_permissions' => 'get_permissions',
+            'feature_matrix' => 'get_feature_matrix',
             'save_account_permission' => 'save_account_permission',
             'save_role_permission' => 'save_role_permission',
             'branding_get' => 'get_branding_settings',
@@ -625,12 +632,19 @@ function uniselv_resman_admin_theme() {
     $i18n_dict = uniselv_get_i18n_dict();
 
     echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.3' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/ui.css?v=' . filemtime(__DIR__ . '/assets/ui.css') . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.3' . '"></script>';
+    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services'] as $uniselv_js) {
+        echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
+    }
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/ui.js?v=' . filemtime(__DIR__ . '/assets/ui.js') . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/i18n-bn.js?v=' . filemtime(__DIR__ . '/assets/i18n-bn.js') . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/ux.js?v=' . filemtime(__DIR__ . '/assets/ux.js') . '"></script>';
 
     echo '<div class="uniselv-container" id="uniselv-main-container">';
     echo '<script>(function(){try{var t=localStorage.getItem("uniselv_theme")||"light";document.getElementById("uniselv-main-container").setAttribute("data-theme",t);}catch(e){}})();</script>';
@@ -703,10 +717,13 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
             <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> OpenSwoole
         </button>
         <button type="button" class="uniselv-tab-btn" data-tab="platform">
-            <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/></svg> Platform &amp; Laravel
+            <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/></svg> Apps &amp; Tools
         </button>
         <button type="button" class="uniselv-tab-btn" data-tab="health">
             <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg> ' . __u('system_health', $locale) . '
+        </button>
+        <button type="button" class="uniselv-tab-btn" data-tab="settings">
+            <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg> ' . __u('settings_tab', $locale) . '
         </button>
         <button type="button" class="uniselv-tab-btn" data-tab="help">
             <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> ' . __u('help_about', $locale) . '
@@ -1128,22 +1145,22 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 </button>
             </div>
 
-            <!-- Column 2: Bulk Plan Synchronization & Governance Actions -->
+            <!-- Column 2: Apply Plans to All Accounts Actions -->
             <div class="uniselv-card">
                 <div class="uniselv-card-header" style="margin-bottom: 12px;">
                     <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                         <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: #10b981;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                        Bulk Plan Synchronization & Governance
+                        Apply Plans to All Accounts
                     </h5>
                 </div>
-                <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 14px;">Reapply Webuzo plan limits across all hosting accounts and reconcile systemd slice drop-ins with zero kernel drift.</p>
+                <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 14px;">Re-apply the plan limits of every account in one go. Use this after you change plans.</p>
                 <div style="background: var(--uniselv-bg-subtle); border: 1px solid var(--uniselv-border); border-radius: 8px; padding: 14px; margin-bottom: 16px;">
                     <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 0.85rem;">
                         <span style="color: var(--uniselv-text-muted);">Total Provisioned Accounts:</span>
                         <strong>' . count(isset($accounts['accounts']) ? $accounts['accounts'] : []) . '</strong>
                     </div>
                     <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 0.85rem;">
-                        <span style="color: var(--uniselv-text-muted);">Synchronized Kernel Slices:</span>
+                        <span style="color: var(--uniselv-text-muted);">Accounts with Limits Applied:</span>
                         <strong>' . htmlspecialchars($sync_summary) . '</strong>
                     </div>
                     <div style="display: flex; justify-content: space-between; font-size: 0.85rem;">
@@ -1156,7 +1173,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                         <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Bulk Sync All Plans
                     </button>
                     <button class="uniselv-btn btn-outline" onclick="UniselvResMan.switchTab(\'audit\')">
-                        <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Audit Effective Limits
+                        <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Check Limits
                     </button>
                 </div>
             </div>
@@ -1168,8 +1185,8 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         <div class="uniselv-card mb-4 uniselv-hero-header-card" style="border-left: 4px solid var(--uniselv-primary);">
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
                 <div>
-                    <h5 style="margin: 0 0 4px 0; font-weight: 700;">User Telemetry & Point-in-Time Snapshots</h5>
-                    <p style="margin: 0; font-size: 0.88rem;">Inspect individual hosting accounts using native Webuzo and Linux measurements: account totals, 8 telemetry charts, hourly rollups, live processes, and forensic snapshots.</p>
+                    <h5 style="margin: 0 0 4px 0; font-weight: 700;">Account Usage & Snapshots</h5>
+                    <p style="margin: 0; font-size: 0.88rem;">Pick an account to see its usage, charts, running processes and saved snapshots.</p>
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center;">
                     <label style="font-weight: 600; font-size: 0.88rem;">Select Account:</label>
@@ -1354,8 +1371,8 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
     // TAB 3: AUDIT
     echo '<div id="tab-audit" class="uniselv-tab-content">
         <div class="uniselv-card mb-3">
-            <h5 style="margin-bottom: 8px; font-weight: 700;">Configured versus Effective Cgroup Limits Audit</h5>
-            <p style="color: var(--uniselv-text-muted); font-size: 0.88rem; margin-bottom: 14px;">Audits synchronization between Webuzo native configuration (/var/webuzo/cgroups), systemd slice files (/etc/systemd/system/*.slice), and kernel active cgroup v2 controllers (/sys/fs/cgroup).</p>
+            <h5 style="margin-bottom: 8px; font-weight: 700;">Limits Check: Saved vs Applied</h5>
+            <p style="color: var(--uniselv-text-muted); font-size: 0.88rem; margin-bottom: 14px;">Checks that the plan limits saved for each account are really active on the server.</p>
             <div class="uniselv-table-wrap">
                 <table class="uniselv-table">
                     <thead>
@@ -1402,7 +1419,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 </table>
             </div>
         </div>';
-    echo '<div class="uniselv-card mb-3"><h3>Automatic PHP Runtime Capacity</h3><p>Native global defaults remain inherited. Private runtime caps follow account RAM/Tasks boundaries and available shared PHP capacity. Unleased accounts reserve zero; warm pools retain a reclaimable reservation. Concurrent grants grow with queued demand; reductions drain forwarded work before restarting the backend. This is a planning estimate, not a visitor guarantee.</p><div style="overflow-x:auto"><table class="uniselv-table"><thead><tr><th>Account</th><th>PHP</th><th>Native ceiling</th><th>Private FPM ceiling</th><th>Concurrent grant</th><th>Enforcement</th><th>Reserved MiB</th><th>Lease state</th><th>Source</th></tr></thead><tbody>';
+    echo '<div class="uniselv-card mb-3"><h3>PHP Capacity per Account</h3><p>How many PHP workers each account may run right now, based on its plan and the free server memory. Idle accounts reserve nothing. This is an estimate, not a guarantee for visitors.</p><div style="overflow-x:auto"><table class="uniselv-table"><thead><tr><th>Account</th><th>PHP</th><th>Native ceiling</th><th>Private FPM ceiling</th><th>Concurrent grant</th><th>Enforcement</th><th>Reserved MiB</th><th>Lease state</th><th>Source</th></tr></thead><tbody>';
     foreach (($audit['php_runtime'] ?? []) as $runtime) {
         echo '<tr>';
         foreach (['user','version','native_max_children','managed_max_children','concurrency_grant','enforcement','reserved_mib','state','source'] as $field) {
@@ -1458,7 +1475,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         <div class="uniselv-card mb-3" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
             <div>
                 <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
-                    <h5 style="margin: 0; font-weight: 700;">Golden Shield Kernel Governor</h5>
+                    <h5 style="margin: 0; font-weight: 700;">Server Protection (Golden Shield)</h5>
                     <span class="uniselv-badge ' . $g_badge . '">' . htmlspecialchars(strtoupper($g_state)) . '</span>
                     <span class="uniselv-badge badge-outline">MODE: ' . htmlspecialchars($g_mode) . '</span>
                 </div>
@@ -1526,7 +1543,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
 
         <!-- Escaped Process Audit & Coverage -->
         <div class="uniselv-card mb-3">
-            <h5 style="font-weight: 700; margin-bottom: 10px;">Enforcement Coverage & Escaped Process Audit</h5>';
+            <h5 style="font-weight: 700; margin-bottom: 10px;">Protection Coverage Check</h5>';
     if (!empty($outside)) {
         echo '<div class="uniselv-alert-box alert-danger">
             <strong>Warning: ' . count($outside) . ' customer process(es) detected running outside golden.slice!</strong> Workloads must run strictly inside their assigned boundaries.
@@ -1557,16 +1574,16 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
 
         <!-- Side-by-Side 2-Column Governance & Backup Restoration Grid -->
         <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; margin-top: 24px;">
-            <!-- Column 1: Reconfigure Golden Shield Governance -->
+            <!-- Column 1: Change Server Protection Limits -->
             <div class="uniselv-card" id="card-golden-reconfigure">
                 <div class="uniselv-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                     <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                         <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
-                        Reconfigure Golden Shield Governance
+                        Change Server Protection Limits
                     </h5>
                     <span class="uniselv-badge badge-outline">MODE: ' . htmlspecialchars($g_mode) . '</span>
                 </div>
-                <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 14px;">Configure shared aggregate CPU headroom and physical memory safety thresholds. Manual values may reduce hosting capacity but cannot consume the hardware-scaled Auto reserve.</p>
+                <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 14px;">Set how much CPU and memory customer sites may use in total. Manual values can lower capacity but never take the safety reserve of the system.</p>
                 <div class="uniselv-form-group" style="margin-bottom: 12px;">
                     <label class="uniselv-form-label">Governance Mode</label>
                     <select id="golden-mode-select" class="uniselv-form-input" style="width: 100%;" onchange="UniselvResMan.onGoldenModeChange(this.value)">
@@ -1591,12 +1608,12 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 </button>
             </div>
 
-            <!-- Column 2: Restore Golden Shield Policy Backup -->
+            <!-- Column 2: Restore a Saved Protection Setting -->
             <div class="uniselv-card" id="card-golden-restore">
                 <div class="uniselv-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                     <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                         <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: #8b5cf6;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                        Restore Policy Backup Checkpoint
+                        Restore a Saved Protection Setting
                     </h5>
                     <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.refreshBackupsList()">
                         <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Refresh List
@@ -1618,8 +1635,8 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         <div class="uniselv-card mb-4">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
                 <div>
-                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg> Hardware Capacity & Oversell Governance (A11, G06)</h5>
-                    <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">Evaluates committed/sold tenant allowances against physical hardware boundaries, Golden Shield shared pool quotas, and observed 24h peak concurrency.</p>
+                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg> Server Capacity & Overselling</h5>
+                    <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">Compares what you have sold to accounts with what the server really has, and with the busiest moments of the last 24 hours.</p>
                 </div>
                 <button class="uniselv-btn btn-outline" onclick="UniselvResMan.loadCapacityPlanning()">
                     <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Refresh Assessment
@@ -1658,7 +1675,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                         <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                         Observed 24-Hour Concurrent Demand Peaks (Independent Historical Maxima)
                     </h6>
-                    <p style="font-size: 0.85rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">True independent telemetry maxima: CPU and Memory peaks are evaluated separately with independent timestamp tracking to reflect realistic cluster pressure.</p>
+                    <p style="font-size: 0.85rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">CPU and memory peaks are measured separately, each with its own time.</p>
                     <div class="uniselv-grid" style="grid-template-columns: repeat(2, 1fr); gap: 20px;">
                         <div style="background: var(--uniselv-bg-card); border: 1px solid var(--uniselv-border); border-radius: 8px; padding: 16px;">
                             <span style="font-size: 0.82rem; font-weight: 600; color: var(--uniselv-text-muted); text-transform: uppercase;">Peak Concurrent CPU Usage</span>
@@ -1681,7 +1698,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         <div class="uniselv-card mb-4">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
                 <div>
-                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg> Automated Capacity & Security Reports (A16)</h5>
+                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg> Automatic Reports</h5>
                     <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">Background daemon generates and stores periodic infrastructure reports on daily/weekly cadence.</p>
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
@@ -1698,7 +1715,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 </div>
             </div>
 
-            <!-- Schedule Automation Configuration Card (A16) -->
+            <!-- Schedule Automation Configuration Card -->
             <div style="background: var(--uniselv-bg-subtle); border: 1px solid var(--uniselv-border); border-radius: 12px; padding: 18px; margin-bottom: 20px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
                     <h6 style="font-weight: 700; color: var(--uniselv-text-main); margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -1753,12 +1770,12 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
     // TAB: BRANDING & BILLING INTEGRATIONS
     echo '<div id="tab-integrations" class="uniselv-tab-content">
         <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px;">
-            <!-- Subcard 1: Branding & Localization (B02, B03) -->
+            <!-- Subcard 1: Branding & Localization -->
             <div class="uniselv-card">
                 <div class="uniselv-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                     <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                         <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
-                        Branding & Localization Settings (B02, B03)
+                        Branding & Language
                     </h5>
                 </div>
                 <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Customize plugin portal name, brand logo URL, primary accent color, and interface locale.</p>
@@ -1799,18 +1816,18 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 </button>
             </div>
 
-            <!-- Subcard 2: Package Mappings CRUD (B05) -->
+            <!-- Subcard 2: Package Mappings CRUD -->
             <div class="uniselv-card">
                 <div class="uniselv-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                     <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                         <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: #059669;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
-                        Billing Package Mappings (B05)
+                        Billing Package Links
                     </h5>
                     <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.loadPackageMappings()">
                         <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Refresh
                     </button>
                 </div>
-                <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Map WHMCS, Blesta, or custom billing package names to Webuzo native cgroup resource plans.</p>
+                <p style="font-size: 0.86rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Link package names from WHMCS, Blesta or another billing system to your Webuzo plans.</p>
 
                 <!-- Mapping Table -->
                 <div style="max-height: 220px; overflow-y: auto; margin-bottom: 16px;">
@@ -1834,9 +1851,9 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                     </div>
                 </div>
 
-                <!-- Subcard 3: External Webhook Documentation (B06, B07) -->
+                <!-- Subcard 3: External Webhook Documentation -->
                 <div style="margin-top: 20px; border-top: 1px solid var(--uniselv-border); padding-top: 16px;">
-                    <h6 style="font-weight: 700; color: var(--uniselv-text-main); margin-bottom: 8px;">Billing Webhook Integration Endpoint (B06, B07)</h6>
+                    <h6 style="font-weight: 700; color: var(--uniselv-text-main); margin-bottom: 8px;">Billing System Connection (Webhook)</h6>
                     <p style="font-size: 0.84rem; color: var(--uniselv-text-muted); margin-bottom: 8px;">External billing systems (WHMCS post-provisioning hooks, Blesta events) can synchronize user plans securely with transactional rollback:</p>
                     <div style="background: #0f172a; color: #f8fafc; padding: 12px; border-radius: 8px; font-size: 0.78rem; font-family: monospace; overflow-x: auto; margin-bottom: 8px;">
 Admin session required: port 2005, subact=adapter_sync, POST form data and the current CSRF token.<br>
@@ -1848,18 +1865,18 @@ Do not use the customer port (2003). An unattended external provider route has n
             </div>
         </div>
 
-        <!-- Subcard 4: Role & Account Feature Permissions Governance (B04) - FULL WIDTH DEDICATED CARD -->
+        <!-- Subcard 4: Who Can Use Which Feature - FULL WIDTH DEDICATED CARD -->
         <div class="uniselv-card" style="margin-top: 24px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
                 <h5 style="font-weight: 700; color: var(--uniselv-text-main); margin: 0; display: flex; align-items: center; gap: 8px;">
                     <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: #6366f1;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-                    Role & Account Feature Permissions Governance (B04)
+                    Who Can Use Which Feature
                 </h5>
                 <button class="uniselv-btn btn-outline btn-sm" onclick="UniselvResMan.loadPermissions()">
                     <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Refresh Permissions
                 </button>
             </div>
-            <p style="font-size: 0.84rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Configure role baselines and per-account granular overrides for enduser process termination, telemetry exports, and historical queries.</p>
+            <p style="font-size: 0.84rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Choose which features customers and resellers can use, for everyone or for one account.</p>
 
             <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(580px, 1fr)); gap: 24px;">
                 <!-- Role Baselines -->
@@ -1905,15 +1922,25 @@ Do not use the customer port (2003). An unattended external provider route has n
                 </div>
             </div>
         </div>
+
+        <div class="uniselv-card mb-4" id="uniselv-feature-matrix-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+                <h5 style="font-weight:700;margin:0;">Customer Feature Switches</h5>
+                <button class="uniselv-btn btn-outline btn-sm" type="button" onclick="UniselvResMan.loadFeatureMatrix()">Refresh</button>
+            </div>
+            <p style="font-size:0.84rem;color:var(--uniselv-text-muted);margin:0 0 12px;">A feature works only when you allow it <strong>and</strong> the customer switches it on in their panel. Click a cell to allow or block that feature for that account.</p>
+            <div class="uniselv-fm-legend"><span><i class="uniselv-fm-dot is-on"></i> On</span><span><i class="uniselv-fm-dot is-waiting"></i> Allowed, customer has it off</span><span><i class="uniselv-fm-dot is-blocked"></i> Not allowed</span></div>
+            <div id="uniselv-feature-matrix-body">Open this tab to load the table.</div>
+        </div>
     </div>';
 
-    // TAB: ADMINISTRATIVE AUDIT LOG (B08)
+    // TAB: ADMINISTRATIVE AUDIT LOG
     echo '<div id="tab-auditlog" class="uniselv-tab-content">
         <div class="uniselv-card mb-4">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
                 <div>
-                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Administrative Audit History (B08)</h5>
-                    <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">Searchable, exportable administrative audit history tracking all boost allocations, policy changes, plan modifications, and system rollbacks.</p>
+                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Admin Activity History</h5>
+                    <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">Every admin change (boosts, plan and policy changes, rollbacks) in one searchable list.</p>
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
                     <input type="text" id="audit-search-input" class="uniselv-form-input" placeholder="Search actor, action, account..." style="width: 220px;" onkeyup="if(event.key===\'Enter\') UniselvResMan.loadAuditLogs()">
@@ -1962,13 +1989,13 @@ Do not use the customer port (2003). An unattended external provider route has n
         <div class="uniselv-card mb-4" id="uniselv-openswoole-admin-card">
             <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
                 <div>
-                    <h5 style="margin:0 0 4px 0;">OpenSwoole Governance, Multi-PHP Automation &amp; Live Testing</h5>
-                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">Automatically compile &amp; enable OpenSwoole across all installed &amp; future PHP versions (mapped to real extension_dir), run PHP/INI readiness checks, execute live cgroup v2 &amp; worker-cap self-tests, and manage plan/account limits.</p>
+                    <h5 style="margin:0 0 4px 0;">OpenSwoole (fast PHP app server)</h5>
+                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">Turn OpenSwoole on for your PHP versions, test it, and choose how many workers each plan or account may run.</p>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button class="uniselv-btn btn-outline" id="osw-refresh-btn" onclick="UniselvResMan.loadOpenSwooleGovernance()">Refresh</button>
                     <button class="uniselv-btn btn-outline" id="osw-diag-btn" onclick="UniselvResMan.runOpenSwooleDiagnostics()">Check PHP &amp; Build Readiness</button>
-                    <button class="uniselv-btn btn-outline" id="osw-enforce-now-btn" onclick="UniselvResMan.enforceOpenSwooleNow()">Enforce Cgroups &amp; Quotas</button>
+                    <button class="uniselv-btn btn-outline" id="osw-enforce-now-btn" onclick="UniselvResMan.enforceOpenSwooleNow()">Apply Limits Now</button>
                     <button class="uniselv-btn btn-primary" id="osw-sync-all-btn" onclick="UniselvResMan.triggerOpenSwoolePhpAction(\'sync_all\')">Scan &amp; Enable All PHP Versions</button>
                 </div>
             </div>
@@ -1981,59 +2008,100 @@ Do not use the customer port (2003). An unattended external provider route has n
         <div class="uniselv-card mb-4">
             <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;">
                 <div>
-                    <h5 style="margin:0 0 4px 0;">Platform Operations, Managed Laravel Services &amp; Tenant Isolation</h5>
-                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">One-click OS build preflight &amp; Composer installer, managed Laravel Queue Workers / Horizon / Reverb / Scheduler services inside account cgroup v2 slices, Redis ACL tenant isolation, port registry, heavy binary guard, log watchdog, and server-to-server policy migration.</p>
+                    <h5 style="margin:0 0 4px 0;">Apps &amp; Tools (Laravel, Chrome, Redis, WARP)</h5>
+                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">Install build tools, give accounts access to Chrome, WARP, Laravel workers and Redis, and keep heavy programs and big log files under control.</p>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button class="uniselv-btn btn-outline" id="plt-refresh-btn" onclick="UniselvResMan.loadPlatformAdmin()">Refresh</button>
                     <button class="uniselv-btn btn-outline" id="plt-sync-btn" onclick="UniselvResMan.syncLaravelWorkersAdmin()">🔄 Auto-Detect &amp; Sync Workers</button>
                     <button class="uniselv-btn btn-outline" id="plt-scan-logs-btn" onclick="UniselvResMan.scanPlatformLogs()">Scan Logs &amp; Inodes</button>
-                    <button class="uniselv-btn btn-outline" id="plt-enforce-btn" onclick="UniselvResMan.enforcePlatformRuntimes()">Contain Runtimes &amp; Heavy Binaries</button>
+                    <button class="uniselv-btn btn-outline" id="plt-enforce-btn" onclick="UniselvResMan.enforcePlatformRuntimes()">Apply App Limits Now</button>
                     <button class="uniselv-btn btn-primary" id="plt-export-btn" onclick="UniselvResMan.exportPlatformPolicy()">Export Policy JSON</button>
                 </div>
             </div>
             <p id="uniselv-platform-job" role="status" aria-live="polite" style="font-size:0.86rem;color:var(--uniselv-primary);font-weight:600;margin:6px 0;"></p>
-            <div id="uniselv-platform-admin-body" role="region" aria-live="polite">Open the Platform &amp; Laravel tab to load build preflight, managed services, Redis ACL isolation, ports, logs, and migration tools.</div>
+            <div id="uniselv-platform-admin-body" role="region" aria-live="polite">Open the Apps &amp; Tools tab to load build preflight, managed services, Redis ACL isolation, ports, logs, and migration tools.</div>
         </div>
     </div>';
 
     echo '<div id="tab-health" class="uniselv-tab-content">
         <div class="uniselv-card mb-4">
             <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
-                <h5>PHP Runtime Registration</h5>
+                <h5>PHP Versions</h5>
                 <button class="uniselv-btn btn-outline" onclick="UniselvResMan.loadPhpLifecycle()">Refresh PHP Status</button>
             </div>
-            <p>Global PHP settings are inherited. Installed versions must also be registered with the managed runtime. Stopped services need review before assigning a site.</p>
+            <p>Every installed PHP version and whether the plugin manages it. Check a stopped service before you move a site to that version.</p>
             <div id="uniselv-php-lifecycle" class="uniselv-table-wrap" role="status" aria-live="polite">Open this section to load PHP status.</div>
         </div>
         <div class="uniselv-card mb-4">
             <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
                 <div>
-                    <h5 style="margin:0 0 4px 0;">OpenSwoole Governance, Testing &amp; Multi-PHP Automation</h5>
-                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">Manage PHP extensions, run readiness checks &amp; live cgroup/worker-cap self-tests, and configure per-plan/account OpenSwoole budgets in the dedicated OpenSwoole tab.</p>
+                    <h5 style="margin:0 0 4px 0;">OpenSwoole</h5>
+                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">OpenSwoole settings, tests and limits are in the OpenSwoole tab.</p>
                 </div>
                 <button class="uniselv-btn btn-primary" onclick="UniselvResMan.switchTab(\'openswoole\')">Open OpenSwoole Console</button>
             </div>
         </div>
-        <div class="uniselv-card mb-4" id="uniselv-governance-card">
-            <h5>Runtime Governance &amp; Configuration Evidence</h5>
-            <p>PHP installations and vendor changes are checked every minute. Automatic onboarding/repair requires a stable installation, matching reviewed global settings and successful lifecycle preflight. No account-specific PHP settings are created.</p>
+        <div class="uniselv-card mb-4" id="uniselv-governance-card" data-ux-advanced="1">
+            <h5>PHP Auto-Management Details</h5>
+            <p>The plugin checks PHP installations every minute and sets up or repairs them automatically when it is safe. These are the details for experts.</p>
             <div class="uniselv-governance-actions">
                 <button class="uniselv-btn btn-outline" id="governance-refresh">Refresh Evidence</button>
-                <button class="uniselv-btn btn-primary" id="governance-scan">Reconcile PHP Changes</button>
+                <button class="uniselv-btn btn-primary" id="governance-scan">Check PHP Now</button>
                 <button class="uniselv-btn btn-outline" id="governance-recover">Recover Pending Operation</button>
-                <button class="uniselv-btn btn-outline" id="governance-export">Prepare &amp; Download Comparison</button>
+                <button class="uniselv-btn btn-outline" id="governance-export">Download Report</button>
             </div>
             <p id="governance-job" role="status" aria-live="polite"></p>
             <div id="uniselv-runtime-governance">Open this section to load evidence.</div>
             <p class="uniselv-governance-note">Before uninstalling PHP, move its sites to another registered version, then use Retire Runtime below. Missing installation files block automatic retirement. Exports contain account paths; share only with your administrator.</p>
         </div>
+        <!-- Side-by-Side 2-Column Storage & Health Grid -->
+        <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px;">
+            <!-- Card 3: Background Daemon Health & Maintenance Mode -->
+            <div class="uniselv-card">
+                <h5 style="font-weight: 700; margin-bottom: 12px;">Background Service Status</h5>
+                <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Status of the background service of the plugin, and maintenance mode.</p>
+                <div class="uniselv-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 16px;">
+                    <div>
+                        <label style="font-size: 0.85rem; color: var(--uniselv-text-muted);">Agent PID</label>
+                        <div style="font-weight: 700; font-size: 1.1rem;">' . (isset($health['agent_pid']) ? $health['agent_pid'] : 'Unavailable') . '</div>
+                    </div>
+                    <div>
+                        <label style="font-size: 0.85rem; color: var(--uniselv-text-muted);">Agent Memory (RSS)</label>
+                        <div style="font-weight: 700; font-size: 1.1rem;">' . (isset($health['agent_rss_formatted']) ? $health['agent_rss_formatted'] : 'Unavailable') . '</div>
+                    </div>
+                    <div>
+                        <label style="font-size: 0.85rem; color: var(--uniselv-text-muted);">Systemd Memory Constraint</label>
+                        <div style="font-weight: 700; font-size: 1.1rem; color: var(--uniselv-success);">' . (isset($health['memory_cap_formatted']) ? htmlspecialchars($health['memory_cap_formatted']) : 'Unavailable') . '</div>
+                    </div>
+                </div>
+
+                <div style="margin-top:16px;padding:14px;border:1px solid #cbd5e1;border-radius:10px;">
+                    <strong>Account cgroup placement: ' . htmlspecialchars($health['cgroup_integrity']['status'] ?? 'UNAVAILABLE') . '</strong>
+                    <div>Accounts checked: ' . intval($health['cgroup_integrity']['accounts_checked'] ?? 0) . ' · Native coexistence guard: ' . htmlspecialchars($health['cgroup_integrity']['native_guard'] ?? 'unavailable') . '</div>
+                    <small>Checked when this page loaded. DRIFT means some accounts are not inside their limits and need a look.</small>
+                    <div>' . htmlspecialchars(implode(', ', $health['cgroup_integrity']['drift_accounts'] ?? [])) . '</div>
+                    <div style="margin-top:8px;"><strong>Temporary boost recovery: ' . htmlspecialchars($health['override_recovery']['status'] ?? 'UNAVAILABLE') . '</strong> · Pending: ' . htmlspecialchars(strval($health['override_recovery']['pending'] ?? 'Unavailable')) . ' · Failed restorations: ' . htmlspecialchars(strval($health['override_recovery']['failed'] ?? 'Unavailable')) . '</div>
+                    <small>Failed restorations remain visible and retryable; inspect Audit Log before changing a conflicting account plan.</small>
+                </div>
+
+                <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 20px;">
+                    <button class="uniselv-btn btn-outline" onclick="UniselvResMan.toggleMaintenanceMode(' . (empty($health['maintenance_mode']) ? 'true' : 'false') . ')">
+                        ' . (empty($health['maintenance_mode']) ? 'Enable Maintenance Mode' : 'Disable Maintenance Mode') . '
+                    </button>
+                    <small style="color: var(--uniselv-text-muted);">Pauses automated telemetry changes and background events during maintenance work.</small>
+                </div>
+            </div>
+        </div>
+    </div>';
+
+    echo '<div id="tab-settings" class="uniselv-tab-content">
         <!-- Card 1: Feature Controls & Self-Service Governance -->
         <div class="uniselv-card mb-4">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
                 <div>
-                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><i class="fas fa-sliders-h"></i> System Settings & Feature Governance</h5>
-                    <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">Configure background agent behaviors, automated diagnostic triggers, visual threshold alerts, and enduser self-service capabilities.</p>
+                    <h5 style="font-weight: 700; margin: 0 0 4px 0;"><i class="fas fa-sliders-h"></i> General Settings</h5>
+                    <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin: 0;">How often usage is measured, when snapshots are saved, when warnings show, and what customers may do themselves.</p>
                 </div>
                 <button class="uniselv-btn btn-primary" id="btn-save-features" onclick="UniselvResMan.saveFeatureSettings()">
                     <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Save Feature Settings
@@ -2226,12 +2294,11 @@ Do not use the customer port (2003). An unattended external provider route has n
             </div>
         </div>
 
-        <!-- Side-by-Side 2-Column Storage & Health Grid -->
-        <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px;">
-            <!-- Card 2: Telemetry Storage & Retention Policy -->
-            <div class="uniselv-card">
-                <h5 style="font-weight: 700; margin-bottom: 12px;"><i class="fas fa-database"></i> Telemetry Storage & Retention Policy</h5>
-                <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Configure sliding-window retention thresholds to prevent unbounded SQLite disk growth. Automated hourly maintenance purges stale records, while manual pruning can be triggered immediately.</p>
+        <div class="uniselv-card mb-4" data-ux-card="storage">
+            <!-- Card 2: Data Storage & Cleanup -->
+            <div>
+                <h5 style="font-weight: 700; margin-bottom: 12px;"><i class="fas fa-database"></i> Data Storage & Cleanup</h5>
+                <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">How many days of data to keep. Old data is removed automatically every hour, or you can clean up now.</p>
                 
                 <div style="background: var(--uniselv-bg-subtle); border: 1px solid var(--uniselv-border); border-radius: 8px; padding: 16px; margin-bottom: 20px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem; font-weight: 600;">
@@ -2290,41 +2357,17 @@ Do not use the customer port (2003). An unattended external provider route has n
                 </div>
             </div>
 
-            <!-- Card 3: Background Daemon Health & Maintenance Mode -->
-            <div class="uniselv-card">
-                <h5 style="font-weight: 700; margin-bottom: 12px;">Background Daemon Health</h5>
-                <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Telemetry collection agent status, runtime memory footprint, and maintenance mode controls.</p>
-                <div class="uniselv-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 16px;">
-                    <div>
-                        <label style="font-size: 0.85rem; color: var(--uniselv-text-muted);">Agent PID</label>
-                        <div style="font-weight: 700; font-size: 1.1rem;">' . (isset($health['agent_pid']) ? $health['agent_pid'] : 'Unavailable') . '</div>
-                    </div>
-                    <div>
-                        <label style="font-size: 0.85rem; color: var(--uniselv-text-muted);">Agent Memory (RSS)</label>
-                        <div style="font-weight: 700; font-size: 1.1rem;">' . (isset($health['agent_rss_formatted']) ? $health['agent_rss_formatted'] : 'Unavailable') . '</div>
-                    </div>
-                    <div>
-                        <label style="font-size: 0.85rem; color: var(--uniselv-text-muted);">Systemd Memory Constraint</label>
-                        <div style="font-weight: 700; font-size: 1.1rem; color: var(--uniselv-success);">' . (isset($health['memory_cap_formatted']) ? htmlspecialchars($health['memory_cap_formatted']) : 'Unavailable') . '</div>
-                    </div>
+        </div>
+        <!-- Advanced Tuning: every operational number, rendered from agent metadata -->
+        <div class="uniselv-card mb-4" id="uniselv-advanced-tuning-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+                <div>
+                    <h5 style="font-weight:700;margin:0 0 4px 0;"><i class="fas fa-cogs"></i> Advanced Tuning</h5>
+                    <p style="font-size:0.88rem;color:var(--uniselv-text-muted);margin:0;">Fine-tuning for experts. Invalid values are ignored and the default is used. LIVE items apply without restarting any site. Expert items appear only in Full view.</p>
                 </div>
-
-                <div style="margin-top:16px;padding:14px;border:1px solid #cbd5e1;border-radius:10px;">
-                    <strong>Account cgroup placement: ' . htmlspecialchars($health['cgroup_integrity']['status'] ?? 'UNAVAILABLE') . '</strong>
-                    <div>Accounts checked: ' . intval($health['cgroup_integrity']['accounts_checked'] ?? 0) . ' · Native coexistence guard: ' . htmlspecialchars($health['cgroup_integrity']['native_guard'] ?? 'unavailable') . '</div>
-                    <small>Page-load audit. Usage combines disjoint native and managed account groups. A DRIFT result requires investigation; it is not a healthy isolation certificate.</small>
-                    <div>' . htmlspecialchars(implode(', ', $health['cgroup_integrity']['drift_accounts'] ?? [])) . '</div>
-                    <div style="margin-top:8px;"><strong>Temporary boost recovery: ' . htmlspecialchars($health['override_recovery']['status'] ?? 'UNAVAILABLE') . '</strong> · Pending: ' . htmlspecialchars(strval($health['override_recovery']['pending'] ?? 'Unavailable')) . ' · Failed restorations: ' . htmlspecialchars(strval($health['override_recovery']['failed'] ?? 'Unavailable')) . '</div>
-                    <small>Failed restorations remain visible and retryable; inspect Audit Log before changing a conflicting account plan.</small>
-                </div>
-
-                <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 20px;">
-                    <button class="uniselv-btn btn-outline" onclick="UniselvResMan.toggleMaintenanceMode(' . (empty($health['maintenance_mode']) ? 'true' : 'false') . ')">
-                        ' . (empty($health['maintenance_mode']) ? 'Enable Maintenance Mode' : 'Disable Maintenance Mode') . '
-                    </button>
-                    <small style="color: var(--uniselv-text-muted);">Pauses automated telemetry changes and background events during maintenance work.</small>
-                </div>
+                <button class="uniselv-btn btn-primary" onclick="UniselvResMan.saveFeatureSettings()">Save Tuning</button>
             </div>
+            <div id="uniselv-advanced-tuning" class="uniselv-table-wrap">Open this section to load tuning values.</div>
         </div>
     </div>';
 
@@ -2361,8 +2404,8 @@ Do not use the customer port (2003). An unattended external provider route has n
     // Golden Shield Reconfigure Modal
     echo '<div id="uniselv-golden-modal" class="uniselv-modal-overlay" style="display: none;">
         <div class="uniselv-modal">
-            <h4 style="font-weight: 700; margin-bottom: 14px;">Reconfigure Golden Shield Governance</h4>
-            <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Configure shared aggregate CPU headroom and physical memory safety thresholds. Manual values may reduce hosting capacity but cannot consume the hardware-scaled Auto reserve.</p>
+            <h4 style="font-weight: 700; margin-bottom: 14px;">Change Server Protection Limits</h4>
+            <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Set how much CPU and memory customer sites may use in total. Manual values can lower capacity but never take the safety reserve of the system.</p>
             <div style="margin-bottom: 14px;">
                 <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 6px;">Governance Mode:</label>
                 <select id="golden-mode" class="form-select" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid var(--uniselv-border);" onchange="UniselvResMan.onGoldenModeChange(this.value)">
@@ -2391,7 +2434,7 @@ Do not use the customer port (2003). An unattended external provider route has n
     // Golden Shield Restore Backup Modal
     echo '<div id="uniselv-restore-modal" class="uniselv-modal-overlay" style="display: none;">
         <div class="uniselv-modal" style="max-width: 600px;">
-            <h4 style="font-weight: 700; margin-bottom: 8px;">Restore Golden Shield Policy Backup</h4>
+            <h4 style="font-weight: 700; margin-bottom: 8px;">Restore a Saved Protection Setting</h4>
             <p style="font-size: 0.88rem; color: var(--uniselv-text-muted); margin-bottom: 16px;">Select a verified configuration checkpoint to restore. The system validates the schema, checks path traversal safety, applies kernel memory caps and CPU quotas, and automatically creates a rollback checkpoint.</p>
             <div id="uniselv-backups-container-modal" style="max-height: 280px; overflow-y: auto; margin-bottom: 20px;">
                 <div style="text-align: center; padding: 20px; color: var(--uniselv-text-muted);">Loading configuration backups...</div>
@@ -2454,7 +2497,7 @@ function uniselv_resman_enduser() {
         if (in_array($subact, ['stop_process', 'mark_notification', 'save_laravel_service', 'control_laravel_service',
             'enduser_redis_action', 'truncate_app_log', 'sync_laravel_workers',
             'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
-            'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test'])) {
+            'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature'])) {
             uniselv_verify_csrf($current_user);
         }
 
@@ -2483,11 +2526,13 @@ function uniselv_resman_enduser() {
             'enduser_chrome_test' => 'enduser_chrome_test',
             'enduser_chrome_kill' => 'enduser_chrome_kill',
             'enduser_warp_test' => 'enduser_warp_test',
-            'service_test' => 'enduser_service_test'
+            'service_test' => 'enduser_service_test',
+            'features' => 'get_enduser_features',
+            'save_feature' => 'save_enduser_feature'
         ];
 
         if (isset($action_map[$subact])) {
-            $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test'];
+            $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature'];
             $is_long = in_array($subact, $long_ops, true);
             $ipc_timeout = $is_long ? 60 : 20;
             if ($is_long && function_exists('set_time_limit')) {
@@ -2520,7 +2565,9 @@ function uniselv_resman_enduser_theme() {
     $branding = UniselvApiClient::call('get_branding_settings', [], $current_user, false);
 
     $locale = uniselv_brand_locale($branding);
-    $brand_name = !empty($branding['brand_name']) ? htmlspecialchars($branding['brand_name']) : __u('brand_title', $locale);
+    $brand_name = !empty($branding['brand_name']) ? htmlspecialchars($branding['brand_name']) : '';
+    $brand_is_custom = $brand_name !== '' && !in_array($branding['brand_name'], ['UNISELV Resource Manager', 'UNISELV Cloud Governance'], true);
+    $page_title = $locale === 'bn' ? 'রিসোর্স ব্যবহার' : 'Resource Usage';
     $brand_logo = !empty($branding['brand_logo_url']) ? uniselv_safe_brand_url($branding['brand_logo_url']) : '';
     $brand_color = !empty($branding['brand_primary_color']) && preg_match('/^#[0-9a-fA-F]{6}$/', $branding['brand_primary_color']) ? $branding['brand_primary_color'] : '#176B5B';
     $brand_support = !empty($branding['brand_support_url']) ? uniselv_safe_brand_url($branding['brand_support_url']) : 'https://uniselv.com/support';
@@ -2534,12 +2581,20 @@ function uniselv_resman_enduser_theme() {
     $i18n_dict = uniselv_get_i18n_dict();
 
     echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.3' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/ui.css?v=' . filemtime(__DIR__ . '/assets/ui.css') . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
+window.UNISELV_PAGE = "enduser";
 </script>';
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.3' . '"></script>';
+    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services'] as $uniselv_js) {
+        echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
+    }
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/ui.js?v=' . filemtime(__DIR__ . '/assets/ui.js') . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/i18n-bn.js?v=' . filemtime(__DIR__ . '/assets/i18n-bn.js') . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/ux.js?v=' . filemtime(__DIR__ . '/assets/ux.js') . '"></script>';
 
     echo '<div class="uniselv-container" id="uniselv-main-container">';
     echo '<script>(function(){try{var t=localStorage.getItem("uniselv_theme")||"light";document.getElementById("uniselv-main-container").setAttribute("data-theme",t);}catch(e){}})();</script>';
@@ -2551,7 +2606,8 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 ' . (!empty($brand_logo) ? '<img src="' . $brand_logo . '" alt="' . $brand_name . '" style="max-height: 38px; max-width: 38px; object-fit: contain;">' : '<svg width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z"/></svg>') . '
             </div>
             <div>
-                <h2 class="uniselv-brand-title">' . $brand_name . '</h2>
+                ' . ($brand_is_custom ? '<div class="uniselv-brand-eyebrow">' . $brand_name . '</div>' : '') . '
+                <h2 class="uniselv-brand-title">' . $page_title . '</h2>
                 <p class="uniselv-brand-subtitle">Account: <strong>' . htmlspecialchars($current_user) . '</strong> (' . htmlspecialchars(isset($dash['domain']) ? $dash['domain'] : '') . ') &bull; Assigned Plan: <strong>' . htmlspecialchars(strtoupper(isset($dash['plan_name']) ? $dash['plan_name'] : 'DEFAULT')) . '</strong></p>
             </div>
         </div>
@@ -2593,6 +2649,9 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
         </button>
         <button type="button" class="uniselv-tab-btn" data-tab="services" id="tab-btn-services">
             <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/></svg> App Services &amp; Tools
+        </button>
+        <button type="button" class="uniselv-tab-btn" data-tab="features" id="tab-btn-features">
+            <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg> Feature Switches
         </button>
         <button type="button" class="uniselv-tab-btn" data-tab="help" id="tab-btn-help">
             <svg class="uniselv-tab-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> ' . __u('help_about', $locale) . '
@@ -2918,14 +2977,14 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
     $warp_port = (int)($warp_info['proxy_port'] ?? 40000);
     $warp_tier = htmlspecialchars((string)($warp_info['account_type'] ?? 'Free WARP'), ENT_QUOTES, 'UTF-8');
 
-    echo '<!-- PHP Workers & Optimization Guidance (U10, U16, U17) -->
+    echo '<!-- PHP Workers & Optimization Guidance -->
     <div class="uniselv-grid" style="grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; margin-top: 20px;">
-        <!-- Column 1: PHP Pool Worker Status (U10) -->
+        <!-- Column 1: PHP Pool Worker Status -->
         <div class="uniselv-card">
             <div class="uniselv-card-header" style="margin-bottom: 12px;">
                 <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                     <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="color: var(--uniselv-primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                    PHP Workers & Engine Telemetry
+                    PHP Workers
                 </h5>
                 <span class="uniselv-badge badge-normal">' . $php_workers['total_workers'] . ' Total</span>
             </div>
@@ -2965,7 +3024,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
     }
     echo '</div>
 
-        <!-- Column 2: Growth & Optimization Recommendations (U16, U17) -->
+        <!-- Column 2: Growth & Optimization Recommendations -->
         <div class="uniselv-card">
             <div class="uniselv-card-header" style="margin-bottom: 12px;">
                 <h5 style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px;">
@@ -3081,7 +3140,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                             <option value="30d">Last 30 Days</option>
                         </select>
                     </div>
-                    <button class="uniselv-cpanel-btn" onclick="UniselvResMan.refreshCurrentUsage()" title="Refresh Telemetry">
+                    <button class="uniselv-cpanel-btn" onclick="UniselvResMan.refreshCurrentUsage()" title="Refresh">
                         <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="vertical-align: middle; margin-right: 4px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Refresh
                     </button>
                 </div>
@@ -3116,7 +3175,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
             <h5 style="margin-bottom: 16px; font-weight: 700; font-size: 1.05rem; color: var(--uniselv-text-main);">Resource Charts</h5>
             <div id="uniselv-usage-8charts-grid" class="uniselv-charts-8grid">
                 <div style="grid-column: 1 / -1; text-align: center; color: var(--uniselv-text-muted); padding: 40px; background: var(--uniselv-bg-card); border: 1px solid var(--uniselv-border); border-radius: 8px;">
-                    Loading 8 interactive resource telemetry charts...
+                    Loading usage charts...
                 </div>
             </div>
         </div>
@@ -3199,7 +3258,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
                 <div>
                     <h5 style="margin:0 0 4px 0;font-weight:700;font-size:1.05rem;color: var(--uniselv-text-main);">OpenSwoole Assigned Resource Budget &amp; Runtime</h5>
-                    <p style="margin:0;font-size:0.84rem;color: var(--uniselv-text-muted);">Shows whether OpenSwoole is enabled on your plan, your safe worker ceiling inside your account cgroup slice, and active OpenSwoole workers.</p>
+                    <p style="margin:0;font-size:0.84rem;color: var(--uniselv-text-muted);">Shows whether OpenSwoole is enabled on your plan, the most workers your account limit can safely run, and active OpenSwoole workers.</p>
                 </div>
                 <button class="uniselv-cpanel-btn" onclick="UniselvResMan.loadEnduserOpenSwoole()">Refresh OpenSwoole</button>
             </div>
@@ -3220,7 +3279,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
             </div>
         </div>
         <div id="uniselv-history-charts">
-            <div class="uniselv-card" style="text-align: center; color: var(--uniselv-text-muted); padding: 40px;">Select a time range above to view historical resource telemetry charts.</div>
+            <div class="uniselv-card" style="text-align: center; color: var(--uniselv-text-muted); padding: 40px;">Pick a time range above to see your past usage.</div>
         </div>
     </div>';
 
@@ -3337,6 +3396,19 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                 </table>
             </div>
             <div id="uniselv-notif-pagination" class="uniselv-pagination-wrap"></div>
+        </div>
+    </div>
+
+    <div id="tab-features" class="uniselv-tab-content">
+        <div class="uniselv-card mb-4">
+            <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">
+                <div>
+                    <h5 style="margin:0 0 4px 0;">Feature Switches</h5>
+                    <p style="margin:0;font-size:0.86rem;color: var(--uniselv-text-muted);">Turn on only what your sites need. A feature works when your hosting provider allows it <strong>and</strong> you switch it on here. Changes apply right away.</p>
+                </div>
+                <button class="uniselv-btn btn-outline" type="button" onclick="UniselvResMan.loadEnduserFeatures()">Refresh</button>
+            </div>
+            <div id="uniselv-features-body" role="region" aria-live="polite">Loading your features...</div>
         </div>
     </div>
 

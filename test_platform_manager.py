@@ -1254,7 +1254,7 @@ class PlatformManagerTestCase(unittest.TestCase):
     def test_php_js_ipc_contract_and_install_reload_flag(self):
         import re
         php_src = (ROOT / 'plugin' / 'uniselv-resman.php').read_text(encoding='utf-8')
-        js_src = (ROOT / 'plugin' / 'assets' / 'app.js').read_text(encoding='utf-8')
+        js_src = '\n'.join(p.read_text(encoding='utf-8') for p in sorted((ROOT / 'plugin' / 'assets').glob('app*.js'), key=lambda p: (p.name != 'app.js', p.name)))
         ipc_src = (ROOT / 'agent' / 'ipc_server.py').read_text(encoding='utf-8')
         inst_src = (ROOT / 'plugin' / 'install.php').read_text(encoding='utf-8')
 

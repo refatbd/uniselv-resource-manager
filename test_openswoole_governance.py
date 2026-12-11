@@ -168,6 +168,11 @@ class OpenSwooleGovernanceTests(unittest.TestCase):
                 'manually_disabled': False, 'status': 'not_installed', 'last_error': '', 'last_build_at': 0,
             },
         }
+        # Automatic install is opt-in (default off); this test exercises the opted-in path.
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('openswoole_auto_install_new_php', '1')")
+        conn.commit()
+        conn.close()
         with mock.patch.object(om, 'discover_php_versions', return_value=fake_versions), \
              mock.patch.object(om, 'build_and_enable_php_version', return_value={'success': True, 'version': 'php85', 'action': 'compiled_and_enabled'}) as build_mock:
             first = om.reconcile_new_php_versions(self.db_path, automatic=True, force_all=False)

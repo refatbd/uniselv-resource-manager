@@ -74,7 +74,7 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
             <span class="uniselv-help-badge badge-cat-features">OpenSwoole &amp; PHP Hygiene</span>
             <h4 class="uniselv-help-card-title">Multi-PHP OpenSwoole Installer, Symlink Sync &amp; INI Self-Healing</h4>
             <div class="uniselv-help-card-desc">
-                <strong>Menu:</strong> <em>OpenSwoole</em> &amp; <em>System &amp; Agent Health</em> tabs.<br>
+                <strong>Menu:</strong> <em>OpenSwoole</em> &amp; <em>System Health</em> tabs.<br>
                 <strong>What it does:</strong> Automates OpenSwoole extension provisioning across all installed Webuzo PHP branches (<code>php74</code>–<code>php84+</code>), enforces account resource fairness on long-lived coroutine/Octane servers, and continuously heals PHP CLI/INI drift caused by panel updates.
                 <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
                     <li><strong>One-Click Build &amp; Extension Wiring:</strong> Installs version-compatible OpenSwoole builds, wires <code>ext/openswoole.so</code> + <code>php.d/openswoole.ini</code> automatically, and strips duplicate <code>extension=openswoole.so</code> entries from <code>extra.ini</code>.</li>
@@ -86,10 +86,10 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
 
         <!-- PLATFORM OPERATIONS & LARAVEL (v1.6.0) -->
         <div class="uniselv-help-card" data-cat="platform" id="help-topic-platform">
-            <span class="uniselv-help-badge badge-cat-features">Platform &amp; Laravel</span>
+            <span class="uniselv-help-badge badge-cat-features">Apps &amp; Tools</span>
             <h4 class="uniselv-help-card-title">OS Preflight, Managed Laravel Services, Redis ACL Recovery &amp; Ports</h4>
             <div class="uniselv-help-card-desc">
-                <strong>Menu:</strong> <em>Platform &amp; Laravel</em> tab (Admin) &amp; <em>App Services &amp; Tools</em> tab (Enduser).
+                <strong>Menu:</strong> <em>Apps &amp; Tools</em> tab (Admin) &amp; <em>App Services &amp; Tools</em> tab (Enduser).
                 <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
                     <li><strong>1-Click OS Preflight &amp; Verified Composer:</strong> Audits C/C++ build headers (<code>libssl-dev</code>, <code>libcurl4-openssl-dev</code>, <code>zlib1g-dev</code>, compilers) and Composer. Missing dependencies install asynchronously via isolated transient <code>systemd-run</code> units (<code>MemoryMax=1G</code>, APT post-hooks bypassed) without straining the agent daemon.</li>
                     <li><strong>Managed Laravel Services (Global Policy + Fleet Monitor):</strong> Use <strong>Global Feature Policy</strong> checkboxes to enable/disable Managed Laravel Services and restrict allowed service types (<strong>Queue Workers</strong>, <strong>Laravel Horizon</strong>, <strong>Laravel Reverb</strong>, <strong>Scheduler</strong>) plus the global worker cap. Monitor every customer's units across the server and run 3-step self-tests; customers configure paths in <em>Enduser &rarr; App Services &amp; Tools</em>.</li>
@@ -106,7 +106,7 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
             <span class="uniselv-help-badge badge-cat-features">Headless Chrome Engine</span>
             <h4 class="uniselv-help-card-title">Headless Chrome Governance, POSIX ACL Isolation &amp; Upgrade Self-Heal</h4>
             <div class="uniselv-help-card-desc">
-                <strong>Menu:</strong> <em>Platform &amp; Laravel &rarr; Chrome Engine</em> (Admin) &amp; <em>Dashboard / App Services &amp; Tools</em> (Enduser).<br>
+                <strong>Menu:</strong> <em>Apps &amp; Tools &rarr; 2. Chrome Access</em> (Admin) &amp; <em>Dashboard / App Services &amp; Tools</em> (Enduser).<br>
                 <strong>What it does:</strong> Provisions shared Google Chrome headless rendering for Browsershot/Puppeteer PDF &amp; screenshot workflows without exposing the binary globally.
                 <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
                     <li><strong>Group &amp; POSIX ACL Lockdown:</strong> Locks <code>/opt/google/chrome/chrome</code> and <code>google-chrome</code> to <code>0750 root:uniselv-chrome</code> plus per-account <code>setfacl</code> permissions so only globally and individually authorized tenants can execute headless Chrome inside <code>golden-&lt;uid&gt;.slice</code>.</li>
@@ -121,7 +121,7 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
             <span class="uniselv-help-badge badge-cat-features">Cloudflare WARP Proxy</span>
             <h4 class="uniselv-help-card-title">Cloudflare WARP Local Proxy Governance, UID Firewall &amp; Self-Heal</h4>
             <div class="uniselv-help-card-desc">
-                <strong>Menu:</strong> <em>Platform &amp; Laravel &rarr; 1C. Cloudflare WARP Proxy Governance</em> (Admin) &amp; <em>Dashboard / App Services &amp; Tools</em> (Enduser).<br>
+                <strong>Menu:</strong> <em>Apps &amp; Tools &rarr; 3. Cloudflare WARP Proxy Access</em> (Admin) &amp; <em>Dashboard / App Services &amp; Tools</em> (Enduser).<br>
                 <strong>Why Proxy Mode:</strong> Installing <code>cloudflare-warp</code> in strict <strong>Local SOCKS5 Proxy Mode</strong> (<code>127.0.0.1:40000</code> default) lets authorized customers route outbound API, scraper, and Headless Chrome traffic through WARP without altering host default routes (<code>ens3</code>), SSH, Webuzo, or other hosted sites, with zero performance overhead on non-WARP traffic.
                 <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
                     <li><strong>CLI &amp; Socket Lockdown:</strong> Locks <code>/usr/bin/warp-cli</code> (<code>0750 root:root</code>) and <code>/run/cloudflare-warp</code> so unprivileged tenants cannot invoke <code>warp-cli disconnect</code> or switch modes.</li>
@@ -137,7 +137,7 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
             <span class="uniselv-help-badge badge-cat-features">Runtime Governance</span>
             <h4 class="uniselv-help-card-title">PHP Lifecycle, Configuration Drift &amp; Recovery</h4>
             <div class="uniselv-help-card-desc">
-                <strong>Menu:</strong> System &amp; Agent Health &gt; Runtime Governance &amp; Configuration Evidence.
+                <strong>Menu:</strong> System Health &gt; PHP Auto-Management Details.
                 <ol>
                     <li><strong>Install or update PHP:</strong> Apply the generator values globally for that version. Automatic onboarding/repair waits for stable observations, matching reviewed settings and successful preflight. Maintenance Mode pauses background governance.</li>
                     <li><strong>Review differences:</strong> Choose <strong>Refresh Evidence</strong>. Expected/actual settings, account INI exceptions and per-section coverage are displayed. Incomplete scans and sections not checked are labelled; no differences is not full deployment certification.</li>
@@ -167,9 +167,10 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
                 UNISELV Resource Manager automates server-wide resource governance, real-time telemetry collection, and cgroups v2 kernel isolation for Webuzo.
             </div>
             <ol style="margin: 0 0 14px 20px; padding: 0; color: var(--uniselv-text-muted); font-size: 0.9rem; line-height: 1.6;">
-                <li><strong>Automatic Governance:</strong> The background agent (<code>uniselv-resman-agent.service</code>) starts automatically, collects telemetry at the frequency selected under System &amp; Agent Health (5 seconds is the default), manages database retention, and validates cgroup sync.</li>
+                <li><strong>Simple and Full view:</strong> The button at the top right switches views. <em>Simple view</em> (default) hides expert parts: the Limits Check, OpenSwoole and Apps &amp; Tools tabs, PHP auto-management details and expert tuning rows. Choose <em>Full view</em> to see everything. All settings are in the <strong>Settings</strong> tab; numbered sections in OpenSwoole and Apps &amp; Tools open with a click.</li>
+                <li><strong>Automatic Governance:</strong> The background agent (<code>uniselv-resman-agent.service</code>) starts automatically, collects telemetry at the frequency selected under Settings &gt; General Settings (5 seconds is the default), manages database retention, and validates cgroup sync.</li>
                 <li><strong>Native Plan Synchronization:</strong> Click <strong>Bulk Sync All Plans</strong> at the top right to verify that all Webuzo plans are propagated into individual account slices (<code>golden-&lt;uid&gt;.slice</code>).</li>
-                <li><strong>Golden Shield Safety Cap:</strong> Check the <strong>Golden Shield Governance</strong> tab to confirm that parent aggregate limits (<code>golden.slice</code>) are active with shared aggregate CPU headroom (e.g. 340% hosting + 60% system headroom on 4 vCPUs).</li>
+                <li><strong>Golden Shield Safety Cap:</strong> Check the <strong>Server Protection</strong> tab to confirm that parent aggregate limits (<code>golden.slice</code>) are active with shared aggregate CPU headroom (e.g. 340% hosting + 60% system headroom on 4 vCPUs).</li>
             </ol>
             <div class="uniselv-code-block">
                 <code>systemctl status uniselv-resman-agent --no-pager</code>
@@ -210,7 +211,7 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
         <!-- 4. CONFIGURED VS EFFECTIVE AUDIT -->
         <div class="uniselv-help-card" data-cat="features" id="help-topic-audit">
             <span class="uniselv-help-badge badge-cat-features">Features</span>
-            <h4 class="uniselv-help-card-title">Configured vs Effective Kernel Limit Audit</h4>
+            <h4 class="uniselv-help-card-title">Limits Check: Saved vs Applied</h4>
             <div class="uniselv-help-card-desc">
                 <strong>What it does:</strong> Rigorously audits every configured Webuzo plan limit against actual kernel cgroup v2 parameters. A customer slice is only labeled <strong>SYNCHRONIZED</strong> when its implemented checks match, including:<br>
                 1. <code>cpu.max</code> numerical quota matches plan CPUQuota.<br>
@@ -221,7 +222,7 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
                 6. <code>io.max</code> read/write throughput and IOPS rules match the configured plan where limits apply.<br>
                 7. <strong>Ancestor Slice:</strong> The slice is strictly located inside <code>/sys/fs/cgroup/golden.slice/</code>.<br>
                 8. <strong>Process Placement:</strong> Observed customer processes remain inside the account boundary; shared Apache workers are audited at the hosting aggregate, not attributed as private account workers.<br>
-                <strong>Menu:</strong> <em>Configured vs Effective Audit</em> tab.<br>
+                <strong>Menu:</strong> <em>Limits Check</em> tab.<br>
                 <strong>Action:</strong> If any slice shows <em>MISCONFIGURED</em>, click <strong>Bulk Sync All Plans</strong> to reconcile immediately.
             </div>
         </div>
@@ -322,18 +323,18 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
                 <ol style="margin:6px 0 10px 20px; padding:0;">
                     <li>Open <em>All Accounts</em> tab and check customer’s active tasks vs maximum task limit.</li>
                     <li>If tasks are exhausted, navigate to Enduser view or use SSH to identify hanging PHP-FPM workers.</li>
-                    <li>Review <em>System &amp; Agent Health &gt; Runtime Governance &amp; Configuration Evidence</em> for admission/queue reasons. Grant a suitable temporary boost only when account limits and aggregate headroom justify it; investigate slow application/database work separately.</li>
+                    <li>Review <em>System Health &gt; PHP Auto-Management Details</em> for admission/queue reasons. Grant a suitable temporary boost only when account limits and aggregate headroom justify it; investigate slow application/database work separately.</li>
                 </ol>
                 <p><strong>Temporary boost recovery:</strong> Application, cancellation and expiry use verified plan transactions. An unresolved boost blocks overlapping boosts. A failed restore remains retryable and appears under <em>System &amp; Agent Health &gt; Temporary boost recovery</em> and <em>Audit Log</em>. UID reuse or a separately changed account plan requires administrator review; the previous boost does not overwrite that new identity or plan.</p>
                 <strong>Scenario 2: Investigating Rogue Process Outside Boundary:</strong>
                 <ol style="margin:6px 0 10px 20px; padding:0;">
-                    <li>Open <em>Golden Shield Governance</em> tab and check <strong>Enforcement Coverage</strong>.</li>
+                    <li>Open <em>Server Protection</em> tab and check <strong>Protection Coverage Check</strong>.</li>
                     <li>If any process is detected outside <code>golden.slice</code>, note the PID and executable.</li>
                     <li>Verify whether the customer process was launched via CLI or cron outside systemd user slices.</li>
                 </ol>
                 <strong>Scenario 3: Rolling Back Bad Policy Settings:</strong>
                 <ol style="margin:6px 0 10px 20px; padding:0;">
-                    <li>Click <strong>Restore Backup</strong> in the Golden Shield Governance tab.</li>
+                    <li>Click <strong>Restore Backup</strong> in the Server Protection tab.</li>
                     <li>Select the desired configuration checkpoint from the list.</li>
                     <li>Click <strong>Restore Selected Backup</strong>. The system verifies kernel status and confirms success.</li>
                 </ol>

@@ -20,12 +20,22 @@ from golden_shield_manager import GoldenShieldManager
 import openswoole_manager
 import platform_manager
 import runtime_governance
+import tuning
+import openssl_runtime
 
 SOCKET_PATH = '/run/uniselv-resman/agent.sock'
 TOKEN_PATH = '/run/uniselv-resman/broker.token'
 DB_PATH = '/var/lib/uniselv-resource-manager/resman.sqlite'
-MAX_PAYLOAD_BYTES = 524288
-MAX_CONCURRENT_CLIENTS = 24
+MAX_PAYLOAD_BYTES = 524288      # default; live value: tuning agent_ipc_max_payload_kib
+MAX_CONCURRENT_CLIENTS = 24     # default; live value: tuning agent_ipc_max_clients
+ADMISSION_REJECT_LOG = pathlib.Path('/run/webuzo-isolation/stats/admission-rejects.log')
+
+
+def _log(tag, error):
+    try:
+        print(f"[{tag}] {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
 
 class AgentDaemon:
     def __init__(self, socket_path: str = SOCKET_PATH, db_path: str = DB_PATH):
@@ -37,7 +47,10 @@ class AgentDaemon:
         self.golden_shield = GoldenShieldManager(db_conn_factory=self.handler.get_db)
         self.server_sock = None
         self.broker_token = None
-        self.client_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_CLIENTS)
+        self.max_clients = int(tuning.get('agent_ipc_max_clients', self.db_path))
+        self.client_semaphore = threading.BoundedSemaphore(self.max_clients)
+        self.threads = {}
+        self.last_admission_alert = 0.0
 
     def generate_broker_token(self):
         """Generate ephemeral high-entropy token readable only by root and webuzo group."""
@@ -79,7 +92,22 @@ class AgentDaemon:
 
     def ensure_startup_enforcement_boundaries(self):
         """Verify that every registered Webuzo account has its cgroup limits active before workloads run."""
-        users = self.collector.get_webuzo_users()
+        try:
+            tuning.write_isolation_tuning()
+        except Exception as e:
+            _log('Agent Tuning Init Error', e)
+        try:
+            # One-time: features accounts already use stay switched on in their Feature Switches.
+            fp = self.handler.initialize_feature_prefs()
+            if fp.get('switched_on'):
+                print(f"[Agent Feature Switches Init] {json.dumps(fp)}", file=sys.stderr)
+        except Exception as e:
+            _log('Agent Feature Switches Init Error', e)
+        try:
+            users = self.collector.get_webuzo_users()
+        except Exception as e:
+            _log('Agent Startup Users Error', e)
+            users = {}
         for uname, udata in users.items():
             uid = udata['uid']
             golden_slice = pathlib.Path(f'/sys/fs/cgroup/golden.slice/golden-{uid}.slice')
@@ -181,7 +209,7 @@ class AgentDaemon:
 
                     # Heavy /proc process scans, watchdog, & policy enforcement throttled to 15s cadence
                     now_enf = time.time()
-                    if now_enf - last_policy_enforcement >= 15:
+                    if now_enf - last_policy_enforcement >= tuning.get('agent_enforcement_interval_sec', self.db_path):
                         try:
                             self.collector.check_runaway_watchdog()
                         except Exception as wdog_err:
@@ -196,7 +224,7 @@ class AgentDaemon:
                             print(f"[Agent Platform Containment Error] {plat_err}", file=sys.stderr)
                         last_policy_enforcement = now_enf
 
-                    if time.time() - last_log_scan > 600:
+                    if time.time() - last_log_scan > tuning.get('agent_log_scan_interval_sec', self.db_path):
                         try:
                             platform_manager.scan_app_logs_and_inodes(self.collector, self.db_path)
                         except Exception as log_err:
@@ -204,12 +232,15 @@ class AgentDaemon:
                         last_log_scan = time.time()
 
                 # 3. Prune database once per hour if auto_prune_hourly is enabled
-                if self.collector.settings.get('auto_prune_hourly', True) and (time.time() - last_prune > 3600):
-                    self.collector.prune_retention()
+                if self.collector.settings.get('auto_prune_hourly', True) and (time.time() - last_prune > tuning.get('agent_prune_interval_sec', self.db_path)):
+                    try:
+                        self.collector.prune_retention()
+                    except Exception as prune_err:
+                        _log('Agent Prune Error', prune_err)
                     last_prune = time.time()
 
                 # 4. Check hardware capacity changes & Chrome permission drift every 5 minutes
-                if time.time() - last_drift_check > 300:
+                if time.time() - last_drift_check > tuning.get('agent_drift_check_interval_sec', self.db_path):
                     try:
                         rec = self.golden_shield.reconcile_hardware_changes()
                         if rec and rec.get('reconciled'):
@@ -228,10 +259,16 @@ class AgentDaemon:
                             print(f"[Agent WARP Self-Heal] {json.dumps(warp_heal)}", file=sys.stderr)
                     except Exception as e:
                         print(f"[Agent WARP Check Error] {e}", file=sys.stderr)
+                    try:
+                        sent = self.handler.refresh_feature_notices()
+                        if sent:
+                            print(f"[Agent Feature Notices] sent {sent}", file=sys.stderr)
+                    except Exception as e:
+                        print(f"[Agent Feature Notices Error] {e}", file=sys.stderr)
                     last_drift_check = time.time()
 
                 # 5. Check background scheduled reports & Redis self-healing every 60s
-                if time.time() - last_redis_check >= 60:
+                if time.time() - last_redis_check >= tuning.get('agent_redis_check_interval_sec', self.db_path):
                     try:
                         redis_heal = platform_manager.reconcile_redis_health(self.db_path, restart_service=not self.handler.maintenance_mode)
                         if redis_heal and (redis_heal.get('repaired_acl') or redis_heal.get('repaired_conf') or redis_heal.get('restarted_service')):
@@ -240,15 +277,22 @@ class AgentDaemon:
                         print(f"[Agent Redis Self-Heal Error] {red_err}", file=sys.stderr)
                     last_redis_check = time.time()
 
-                if time.time() - last_report_check > 60:
+                if time.time() - last_report_check > tuning.get('agent_report_check_interval_sec', self.db_path):
                     self.check_scheduled_reports()
+                    try:
+                        self.check_admission_pressure()
+                    except Exception as alert_err:
+                        _log('Agent Capacity Alert Error', alert_err)
                     last_report_check = time.time()
 
             except Exception as e:
                 print(f"[Agent Collector Error] {e}", file=sys.stderr)
 
             # Configurable dynamic sampling interval
-            interval = int(self.collector.settings.get('telemetry_interval', 5))
+            try:
+                interval = int(self.collector.settings.get('telemetry_interval', 5))
+            except (TypeError, ValueError):
+                interval = 5
             time.sleep(max(3, min(60, interval)))
 
     def governance_loop(self):
@@ -256,12 +300,89 @@ class AgentDaemon:
             try:
                 if not self.handler.maintenance_mode:
                     self.handler.governance_tick()
-                    self.handler.openswoole_background_tick()
             except Exception as error:
                 print('[Runtime Governance Error] ' + str(error), file=sys.stderr)
-            for _ in range(60):
+            try:
+                if not self.handler.maintenance_mode:
+                    self.handler.openswoole_background_tick()
+            except Exception as error:
+                print('[OpenSwoole Background Error] ' + str(error), file=sys.stderr)
+            try:
+                if not self.handler.maintenance_mode:
+                    report = openssl_runtime.reconcile(tuning.get('openssl_runtime_mode', self.db_path))
+                    if report.get('changed'):
+                        print('[OpenSSL Runtime] ' + json.dumps({k: report.get(k) for k in ('mode', 'build', 'changed', 'apacheRestartNeeded')}), file=sys.stderr, flush=True)
+            except Exception as error:
+                _log('OpenSSL Runtime Error', error)
+            for _ in range(int(tuning.get('agent_governance_interval_sec', self.db_path))):
                 if not self.running: return
                 time.sleep(1)
+
+    def check_admission_pressure(self):
+        """Raise a dashboard warning when many PHP starts were rejected (busy pages)."""
+        path = ADMISSION_REJECT_LOG
+        if not path.exists():
+            return
+        now = time.time()
+        recent = []
+        try:
+            for line in path.read_text(encoding='utf-8', errors='replace').splitlines()[-20000:]:
+                try:
+                    row = json.loads(line)
+                    if now - float(row.get('at', 0)) <= 3600:
+                        recent.append(row)
+                except (ValueError, TypeError, AttributeError):
+                    continue
+            # Self-maintaining log: keep only the last hour.
+            tmp = path.with_name(path.name + '.tmp')
+            tmp.write_text(''.join(json.dumps(r) + '\n' for r in recent), encoding='utf-8')
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError as error:
+            _log('Agent Capacity Log Error', error)
+            return
+        threshold = tuning.get('admission_alert_per_hour', self.db_path)
+        cooldown = tuning.get('admission_alert_cooldown_sec', self.db_path)
+        if len(recent) >= threshold and now - self.last_admission_alert >= cooldown:
+            self.last_admission_alert = now
+            units = {}
+            for row in recent:
+                units[row.get('unit', '?')] = units.get(row.get('unit', '?'), 0) + 1
+            top = sorted(units.items(), key=lambda kv: -kv[1])[:5]
+            message = f"{len(recent)} PHP starts were refused in the last hour (visitors saw the busy page). Top: " + ', '.join(f"{u.replace('wpiso-fpm-', '').replace('.service', '')} x{n}" for u, n in top)
+            try:
+                self.collector.record_event('system', 0, 'php_capacity_pressure', 'warning', message, {'rejections': len(recent), 'top': top})
+            except Exception as error:
+                _log('Agent Capacity Event Error', error)
+            print('[Agent Capacity Alert] ' + message, file=sys.stderr, flush=True)
+
+    def _start_thread(self, name, target):
+        thread = threading.Thread(target=self._guarded(name, target), name=name, daemon=True)
+        thread.start()
+        self.threads[name] = (thread, target)
+
+    def _guarded(self, name, target):
+        def run():
+            try:
+                target()
+            except Exception as error:
+                _log(f'Agent Thread {name} Crashed', error)
+        return run
+
+    def thread_watchdog(self):
+        """Self-repair: restart any background loop that died."""
+        while self.running:
+            for _ in range(int(tuning.get('agent_thread_watchdog_sec', self.db_path))):
+                if not self.running:
+                    return
+                time.sleep(1)
+            for name, (thread, target) in list(self.threads.items()):
+                if self.running and not thread.is_alive():
+                    print(f'[Agent Self-Repair] restarting background thread {name}', file=sys.stderr, flush=True)
+                    try:
+                        self._start_thread(name, target)
+                    except Exception as error:
+                        _log('Agent Self-Repair Error', error)
 
     def run_ipc_server(self):
         """UNIX domain socket server loop with strict permissions and peer credentials."""
@@ -274,7 +395,7 @@ class AgentDaemon:
 
         self.server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server_sock.bind(self.socket_path)
-        self.server_sock.listen(MAX_CONCURRENT_CLIENTS)
+        self.server_sock.listen(self.max_clients)
 
         # Set restrictive permissions: 0660 root:webuzo
         try:
@@ -286,9 +407,11 @@ class AgentDaemon:
 
         print(f"UNISELV Agent listening securely on {self.socket_path}")
 
+        failures = 0
         while self.running:
             try:
                 conn, _ = self.server_sock.accept()
+                failures = 0
                 if not self.client_semaphore.acquire(blocking=False):
                     conn.sendall(json.dumps({'error': 'Server busy: Max concurrent connections reached'}).encode('utf-8') + b"\n")
                     conn.close()
@@ -296,9 +419,33 @@ class AgentDaemon:
 
                 t = threading.Thread(target=self._client_worker, args=(conn,), daemon=True)
                 t.start()
-            except Exception:
+            except Exception as error:
                 if not self.running:
                     break
+                failures += 1
+                _log('Agent IPC Accept Error', error)
+                time.sleep(min(5, 0.2 * failures))
+                if failures >= 5 or self.server_sock.fileno() < 0 or not os.path.exists(self.socket_path):
+                    # Self-repair: recreate the panel socket.
+                    try:
+                        self.server_sock.close()
+                    except Exception:
+                        pass
+                    try:
+                        if os.path.exists(self.socket_path):
+                            os.unlink(self.socket_path)
+                        self.server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                        self.server_sock.bind(self.socket_path)
+                        self.server_sock.listen(self.max_clients)
+                        try:
+                            os.chown(self.socket_path, 0, grp.getgrnam('webuzo').gr_gid)
+                            os.chmod(self.socket_path, 0o660)
+                        except Exception:
+                            os.chmod(self.socket_path, 0o600)
+                        print('[Agent Self-Repair] panel socket recreated', file=sys.stderr, flush=True)
+                        failures = 0
+                    except Exception as rebuild_error:
+                        _log('Agent IPC Rebuild Error', rebuild_error)
 
     def _client_worker(self, conn: socket.socket):
         try:
@@ -308,7 +455,7 @@ class AgentDaemon:
 
     def client_thread(self, conn: socket.socket):
         try:
-            conn.settimeout(10.0)
+            conn.settimeout(float(tuning.get('agent_ipc_client_timeout_sec', self.db_path)))
 
             # 1. Peer credential verification via SO_PEERCRED
             creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
@@ -328,8 +475,9 @@ class AgentDaemon:
                 return
 
             # 2. Read bounded request payload (max 64 KiB)
+            max_payload = int(tuning.get('agent_ipc_max_payload_kib', self.db_path)) * 1024
             data = b""
-            while len(data) < MAX_PAYLOAD_BYTES:
+            while len(data) < max_payload:
                 chunk = conn.recv(4096)
                 if not chunk:
                     break
@@ -337,8 +485,8 @@ class AgentDaemon:
                 if b"\n" in chunk:
                     break
 
-            if len(data) >= MAX_PAYLOAD_BYTES:
-                err_resp = json.dumps({'error': 'Payload too large: Max 64 KiB allowed'}).encode('utf-8') + b"\n"
+            if len(data) >= max_payload:
+                err_resp = json.dumps({'error': f'Payload too large: Max {max_payload // 1024} KiB allowed'}).encode('utf-8') + b"\n"
                 conn.sendall(err_resp)
                 return
 
@@ -400,10 +548,9 @@ class AgentDaemon:
         except Exception:
             pass
 
-        collector_thread = threading.Thread(target=self.collector_loop, daemon=True)
-        collector_thread.start()
-
-        threading.Thread(target=self.governance_loop, daemon=True).start()
+        self._start_thread('collector', self.collector_loop)
+        self._start_thread('governance', self.governance_loop)
+        threading.Thread(target=self._guarded('watchdog', self.thread_watchdog), name='watchdog', daemon=True).start()
         self.run_ipc_server()
 
 if __name__ == '__main__':

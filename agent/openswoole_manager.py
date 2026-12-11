@@ -35,7 +35,7 @@ ISOLATION_SCRIPT = pathlib.Path('/usr/local/sbin/webuzo-isolation.py')
 DEFAULT_BUILD_FLAGS = ['--enable-openssl', '--enable-http2', '--enable-hook-curl', '--enable-sockets']
 
 OPENSWOOLE_DEFAULTS = {
-    'openswoole_auto_install_new_php': '1',
+    'openswoole_auto_install_new_php': '0',  # opt-in: never compile on production unasked
     'openswoole_enforcement_mode': 'enforce',  # 'monitor' or 'enforce'
     'openswoole_strict_cgroup': '1',
     'openswoole_worker_rss_mib': '128',
@@ -49,6 +49,14 @@ OPENSWOOLE_DEFAULTS = {
 
 _last_exported_policy_hash: Optional[str] = None
 
+
+
+def _default_php():
+    try:
+        import tuning
+        return tuning.default_php()
+    except Exception:
+        return 'php84'
 
 def atomic_write_text(path: pathlib.Path, content: str, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -519,6 +527,10 @@ def build_and_enable_php_version(
                 'reload_ok': reload_ok,
                 'reload_message': reload_msg,
             }
+        try:
+            ini_target.unlink()
+        except OSError:
+            pass
 
     candidates = [release_override] if release_override else list(meta['compatible_versions'])
     jobs = max(1, min(2, os.cpu_count() or 1))
@@ -579,6 +591,10 @@ def build_and_enable_php_version(
                 )
                 if verify.returncode != 0:
                     last_err = f'Compiled {rel} but PHP failed to load extension: {(verify.stderr or verify.stdout).strip()}'
+                    try:
+                        ini_target.unlink()
+                    except OSError:
+                        pass
                     continue
 
                 reload_ok, reload_msg = reload_php_runtime(ver)
@@ -644,7 +660,7 @@ def reconcile_new_php_versions(
 ) -> Dict[str, Any]:
     """Auto-enable OpenSwoole on newly installed Webuzo PHP versions or manual sync."""
     settings = load_openswoole_settings(db_path)
-    auto_enabled = str(settings.get('openswoole_auto_install_new_php', '1')) == '1'
+    auto_enabled = str(settings.get('openswoole_auto_install_new_php', '0')) == '1'
     if automatic and not auto_enabled and not force_all:
         return {'success': True, 'skipped': True, 'reason': 'Auto-install for new PHP versions is disabled'}
 
@@ -1326,7 +1342,8 @@ def _safe_stop_pid(expected_uid: int, pid: int, expected_start_ticks: int) -> bo
 
 def build_launch_guidance(policy: Dict[str, Any], php_versions: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     active_phps = [v for v, m in sorted(php_versions.items()) if m.get('status') == 'active']
-    pref_php = 'php84' if 'php84' in active_phps else (active_phps[-1] if active_phps else 'php84')
+    _default = _default_php()
+    pref_php = _default if _default in active_phps else (active_phps[-1] if active_phps else _default)
     php_bin = f'/usr/local/apps/{pref_php}/bin/php'
     w = max(1, int(policy.get('max_workers', 1) or 1))
     tw = max(0, int(policy.get('max_task_workers', 0) or 0))
@@ -1561,7 +1578,7 @@ def run_openswoole_self_test(
             return {'success': False, 'error': 'No PHP version with active OpenSwoole found to run self-test.'}
 
         chosen_php = php_version if (php_version in versions and versions[php_version].get('loaded')) else (
-            'php84' if 'php84' in active_phps else active_phps[-1]
+            _default_php() if _default_php() in active_phps else active_phps[-1]
         )
         php_bin = versions[chosen_php]['php_bin']
 

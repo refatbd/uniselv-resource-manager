@@ -187,7 +187,7 @@ class QueueLoadNoteUiTests(unittest.TestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('node binary unavailable')
-        app_js = str(ROOT / 'plugin' / 'assets' / 'app.js')
+        app_js = [str(p) for p in sorted((ROOT / 'plugin' / 'assets').glob('app*.js'), key=lambda p: (p.name != 'app.js', p.name))]  # app.js first, then the split files
         script = r"""
 const fs = require('fs');
 const vm = require('vm');
@@ -219,7 +219,7 @@ const ctx = {
   Math, Number, String, Boolean, JSON, Array, Object, Set, Map, RegExp, parseInt, parseFloat, isFinite, setTimeout, clearTimeout
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+vm.runInContext(process.argv.slice(1).map((f) => fs.readFileSync(f, 'utf8')).join('\n;\n'), ctx);
 const U = ctx.window.UniselvResMan;
 if (typeof U.getQueueLoadNoteState !== 'function' || typeof U.updateAdminLoadNotes !== 'function') {
   console.error('Missing getQueueLoadNoteState / updateAdminLoadNotes');
@@ -243,7 +243,7 @@ const clearedDom = {
 };
 console.log(JSON.stringify({ activeState, activeDom, clearedDom }));
 """
-        proc = subprocess.run([node, '-e', script, app_js], capture_output=True, text=True)
+        proc = subprocess.run([node, '-e', script, *app_js], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
         out = json.loads(proc.stdout)
         self.assertTrue(out['activeState']['active'])

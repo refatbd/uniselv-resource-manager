@@ -49,12 +49,47 @@ def lock(name):
     with open(RUN/(name+'.lock'),'a') as f:
         fcntl.flock(f,fcntl.LOCK_EX);yield
 
+# Runtime-only knobs. They are read from tuning.json (written by the plugin's
+# Advanced Tuning screen) and are excluded from pool configuration hashes, so
+# changing them never restarts a customer PHP pool.
+RUNTIME_TUNING_KEYS=('admissionWaitSeconds','opcacheChargeMiB','masterBaseMiB','workerChargeMode',
+    'workerChargeMinSamples','workerChargeFloorMiB','workerChargeHeadroom','workerFootprintHalfLifeHours',
+    'footprintSampleSeconds')
+
+
+def _validate_runtime_tuning(data):
+    if 'admissionWaitSeconds' in data and (type(data['admissionWaitSeconds']) is not int or not 1<=data['admissionWaitSeconds']<=30):raise ValueError('Invalid admissionWaitSeconds')
+    if 'opcacheChargeMiB' in data and (type(data['opcacheChargeMiB']) is not int or not 0<=data['opcacheChargeMiB']<=data['opcacheMiB']):raise ValueError('Invalid opcacheChargeMiB')
+    if 'masterBaseMiB' in data and (type(data['masterBaseMiB']) is not int or not 8<=data['masterBaseMiB']<=1024):raise ValueError('Invalid masterBaseMiB')
+    if data.get('workerChargeMode','measured') not in ('measured','static'):raise ValueError('Invalid workerChargeMode')
+    for key,low,high in (('workerChargeMinSamples',1,100000),('workerChargeFloorMiB',8,4096),('footprintSampleSeconds',5,3600)):
+        if key in data and (type(data[key]) is not int or not low<=data[key]<=high):raise ValueError('Invalid '+key)
+    for key,low,high in (('workerChargeHeadroom',1.0,4.0),('workerFootprintHalfLifeHours',1,24*90)):
+        if key in data and (type(data[key]) not in (int,float) or not low<=data[key]<=high):raise ValueError('Invalid '+key)
+
+
+def configuration_policy(p):
+    """Policy fields that define generated pool configuration (hash input)."""
+    return {key:value for key,value in p.items() if key not in RUNTIME_TUNING_KEYS}
+
+
 def policy():
     data=json.loads((BASE/'policy.json').read_text())
+    # Self-repair: a missing, unreadable or invalid tuning file is ignored and
+    # the reviewed defaults apply; it can never stop PHP admission.
+    try:
+        tuning=json.loads((BASE/'tuning.json').read_text())
+        if isinstance(tuning,dict):
+            merged=dict(data);merged.update({k:tuning[k] for k in RUNTIME_TUNING_KEYS if k in tuning})
+            _validate_runtime_tuning(merged)
+            data=merged
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
     for key in ['maxActivePools','hostReserveMiB','poolBudgetMiB','phpBudgetMiB','workerRssMiB','idleSeconds']:
         if not isinstance(data.get(key),int) or data[key]<=0:raise ValueError('Invalid policy '+key)
     if type(data.get('opcacheMiB')) is not int or data['opcacheMiB']<0:raise ValueError('Invalid opcacheMiB')
     if data['opcacheMiB']>512 or data['maxActivePools']>64 or data['idleSeconds']<15:raise ValueError('Policy outside tested limits')
+    _validate_runtime_tuning(data)
     if type(data.get('accountRuntimeCaps',False)) is not bool:raise ValueError('Invalid accountRuntimeCaps')
     # Retire ondemand workers independently; preserve the master's opcode cache
     # while measured headroom permits. Waiting peers can reclaim its lease early.
@@ -426,31 +461,36 @@ def proxy_limits(children, backlog, request_timeout):
             'tasks':children+4,'memoryMiB':memory,'fileLimit':2*children+backlog+32}
 
 
-def account_worker_ceiling(native_children, memory_max, memory_high, tasks_max, p, backlog, timeout):
+def account_worker_ceiling(native_children, memory_max, memory_high, tasks_max, p, backlog, timeout, rss=None):
     """Automatic runtime exception; native global Webuzo settings are never edited here."""
     ceiling=int(native_children)
     if not p.get('accountRuntimeCaps',False):return ceiling
     # A finite account hard boundary is mandatory; optional high/task maxima inherit it.
     allowance=int(memory_max)*.9
     if str(memory_high)!='max':allowance=min(allowance,int(memory_high))
-    overhead=48+p.get('opcacheMiB',256)+64
-    ram_workers=max(1,int((allowance/1048576-overhead)//p['workerRssMiB']))
+    rss=int(rss or p['workerRssMiB'])
+    # The account's own kernel memory boundary is a hard OOM line, so it keeps
+    # the full configured OPcache segment (not the lighter host-budget charge).
+    master=int(p.get('masterBaseMiB',48))+int(p.get('opcacheMiB',256))
+    overhead=master+64
+    ram_workers=max(1,int((allowance/1048576-overhead)//rss))
     ceiling=max(ceiling,ram_workers)
     if str(tasks_max)!='max':ceiling=min(ceiling,max(1,(int(tasks_max)-8)//2))
     hard_cap=p.get('accountMaxWorkers',32)
     ceiling=min(ceiling,hard_cap)
     while ceiling>0:
         relay=proxy_limits(ceiling,backlog,timeout)
-        if ceiling*p['workerRssMiB']+48+p['opcacheMiB']+relay['memoryMiB']<=allowance/1048576:return ceiling
+        if ceiling*rss+master+relay['memoryMiB']<=allowance/1048576:return ceiling
         ceiling-=1
     raise ValueError('Native account memory/task limits cannot fit one planned PHP worker')
 
 
-def runtime_ceiling(uid,native_children,p,backlog,timeout):
+def runtime_ceiling(uid,native_children,p,backlog,timeout,unit=None):
     if not p.get('accountRuntimeCaps',False):return int(native_children)
     group=pathlib.Path('/sys/fs/cgroup'+account_cgroup(uid))
     return account_worker_ceiling(native_children,(group/'memory.max').read_text().strip(),
-        (group/'memory.high').read_text().strip(),(group/'pids.max').read_text().strip(),p,backlog,timeout)
+        (group/'memory.high').read_text().strip(),(group/'pids.max').read_text().strip(),p,backlog,timeout,
+        rss=worker_charge(p,unit))
 
 
 def runtime_pool(pool,children):
@@ -458,13 +498,116 @@ def runtime_pool(pool,children):
     return re.sub(r'^(\s*pm\.max_children\s*=).*$',r'\g<1> '+str(children),pool,flags=re.M)
 
 
-def demand_grant(ceiling,relay_memory,p,reserved,available,account_available=None):
+def opcache_charge(p):
+    """MiB charged per pool master for OPcache.
+
+    opcache.memory_consumption is a lazily touched SHM reservation; measured
+    pool masters hold ~8 MiB of a 256 MiB segment. Charging the whole segment
+    made six small sites exhaust the PHP budget while GBs of RAM were free.
+    """
+    value=p.get('opcacheChargeMiB')
+    if type(value) is int and 0<=value<=p['opcacheMiB']:return value
+    return min(p['opcacheMiB'],64)
+
+def _ceil(value):
+    return int(-(-float(value)//1))
+
+
+def master_charge(p):
+    """Fixed MiB per running pool master: base interpreter + charged OPcache."""
+    base=p.get('masterBaseMiB',48)
+    return (base if type(base) is int and base>0 else 48)+opcache_charge(p)
+
+
+def worker_charge(p,unit=None):
+    """MiB reserved per PHP worker of one site, learned from its own usage.
+
+    The reviewed workerRssMiB is the worst case measured on the host and stays
+    the upper bound and the value used until a site has enough samples. After
+    that a site is charged its decayed peak per-worker working set times a
+    headroom factor, so a site whose WordPress admin needs 150 MiB/worker keeps
+    that reservation for days, while a site serving cached pages at 20 MiB
+    stops blocking everyone else with 140 MiB per worker. Kernel limits
+    (account memory.max) and the live MemAvailable host reserve still apply.
+    """
+    static=int(p['workerRssMiB'])
+    if not unit or p.get('workerChargeMode','measured')!='measured':return static
+    try:
+        record=json.loads((RUN/'footprint'/unit).read_text())
+        samples=int(record.get('samples',0));peak=float(record.get('peakMiB',0));at=float(record.get('at',0))
+        if samples<int(p.get('workerChargeMinSamples',20)) or peak<=0:return static
+        half_life=float(p.get('workerFootprintHalfLifeHours',72))*3600
+        decayed=peak*(0.5**(max(0.0,time.time()-at)/half_life)) if half_life>0 else peak
+        floor=int(p.get('workerChargeFloorMiB',48))
+        headroom=float(p.get('workerChargeHeadroom',1.6))
+        return int(max(min(floor,static),min(static,_ceil(decayed*headroom))))
+    except Exception:
+        # Unknown or unreadable learning state never lowers a reservation.
+        return static
+
+
+def row_worker_charge(row,p):
+    value=row.get('workerChargeMiB') if isinstance(row,dict) else None
+    return value if type(value) is int and 1<=value<=4096 else int(p['workerRssMiB'])
+
+
+def _private_mib(pid):
+    """Memory only this process owns (USS): excludes the master, shared OPcache
+    and file cache, which are charged once per pool by master_charge()."""
+    total=0
+    for line in pathlib.Path('/proc',str(pid),'smaps_rollup').read_text().splitlines():
+        if line.startswith(('Private_Clean:','Private_Dirty:','SwapPss:')):
+            total+=int(line.split()[1])
+    return total/1024
+
+
+def learn_worker_footprint(unit,uid,p=None):
+    """Record the largest per-worker private memory of a running site backend."""
+    p=p or policy()
+    group=pathlib.Path('/sys/fs/cgroup'+account_cgroup(uid))/unit
+    workers=0;largest=0.0;measured=0
+    for pid in (group/'cgroup.procs').read_text().split():
+        try:
+            if not pathlib.Path('/proc',pid,'cmdline').read_bytes().startswith(b'php-fpm: pool'):continue
+        except OSError:
+            continue
+        workers+=1
+        try:
+            largest=max(largest,_private_mib(pid));measured+=1
+        except (OSError,ValueError,IndexError):
+            continue
+    if workers<1:return None
+    if measured:
+        sample=largest
+    else:
+        # smaps unavailable: conservative cgroup working set split over workers.
+        try:stat_text=(group/'memory.stat').read_text()
+        except OSError:stat_text=''
+        _,_,working=account_memory_usage(int((group/'memory.current').read_text()),stat_text)
+        sample=working/1048576/workers
+    directory=RUN/'footprint';directory.mkdir(mode=0o700,exist_ok=True);path=directory/unit
+    try:old=json.loads(path.read_text())
+    except (OSError,ValueError):old={}
+    now=time.time();half_life=float(p.get('workerFootprintHalfLifeHours',72))*3600
+    try:
+        previous=float(old.get('peakMiB',0))*(0.5**(max(0.0,now-float(old.get('at',now)))/half_life)) if half_life>0 else float(old.get('peakMiB',0))
+        samples=int(old.get('samples',0))
+    except (TypeError,ValueError):
+        previous,samples=0.0,0
+    record={'peakMiB':round(max(sample,previous),2),'lastSampleMiB':round(sample,2),'workers':workers,
+            'samples':min(samples+1,10**9),'at':now,'uid':uid}
+    atomic(path,json.dumps(record),0o600)
+    return record
+
+
+def demand_grant(ceiling,relay_memory,p,reserved,available,account_available=None,rss=None):
     """Borrow only unreserved shared PHP capacity; account count is deliberately not an input."""
-    overhead=48+p['opcacheMiB']+relay_memory
+    rss=int(rss or p['workerRssMiB'])
+    overhead=master_charge(p)+relay_memory
     allowance=min(p['phpBudgetMiB']-reserved,available-p['hostReserveMiB'])
     if account_available is not None:allowance=min(allowance,account_available)
-    children=min(ceiling,int((allowance-overhead)//p['workerRssMiB']))
-    return (children,children*p['workerRssMiB']+overhead) if children>=1 else (0,0)
+    children=min(ceiling,int((allowance-overhead)//rss))
+    return (children,children*rss+overhead) if children>=1 else (0,0)
 
 
 def waiting_units(exclude=None):
@@ -487,7 +630,7 @@ def peer_budget_pressure(leases, peers, p):
     minimum=[]
     for name in peers:
         if name in leases:
-            minimum.append(p['workerRssMiB']);continue
+            minimum.append(row_worker_charge(leases[name],p));continue
         # Versions may have different native relay sizes. The admitting peer
         # publishes its own complete minimum instead of borrowing our overhead.
         try:
@@ -532,15 +675,17 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
     reservation; admission and drained regrant still enforce actual lease costs.
     """
     if demand<1:return ceiling
-    own=leases[unit];rss=p['workerRssMiB'];claims={};idle_cost=0;now=time.monotonic()
+    own=leases[unit];rss=worker_charge(p,unit);claims={};idle_cost=0;now=time.monotonic()
+    floor_overhead=master_charge(p)
     def lease_upper(row):
         native=int(row['nativeMaxChildren']);acct=row.get('accountCeiling')
         return max(native,acct) if type(acct) is int and 1<=acct<=128 else native
     def fallback():
-        return min(ceiling,contention_ceiling(ceiling,int(own['costMiB'])-int(own['runtimeMaxChildren'])*rss-48-p['opcacheMiB'],p,len(set(leases)|peers))) if peer_budget_pressure(leases,peers,p) else ceiling
+        own_rss=row_worker_charge(own,p)
+        return min(ceiling,contention_ceiling(ceiling,max(1,int(own['costMiB'])-int(own['runtimeMaxChildren'])*own_rss-floor_overhead),p,len(set(leases)|peers),rss=rss)) if peer_budget_pressure(leases,peers,p) else ceiling
     for name,row in leases.items():
-        current=int(row['runtimeMaxChildren']);overhead=int(row['costMiB'])-current*rss;row_upper=lease_upper(row)
-        if name==unit:claims[name]={'wanted':min(ceiling,demand),'overhead':overhead};continue
+        current=int(row['runtimeMaxChildren']);row_rss=row_worker_charge(row,p);overhead=int(row['costMiB'])-current*row_rss;row_upper=lease_upper(row)
+        if name==unit:claims[name]={'wanted':min(ceiling,demand),'overhead':int(row['costMiB'])-current*row_worker_charge(row,p),'rss':rss};continue
         wanted=None
         try:
             record=json.loads((RUN/'demand'/name).read_text())
@@ -556,7 +701,7 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
                 wanted=cap
             except (OSError,ValueError,TypeError,KeyError):return fallback()
         if wanted is None:idle_cost+=int(row['costMiB'])
-        else:claims[name]={'wanted':wanted,'overhead':overhead}
+        else:claims[name]={'wanted':wanted,'overhead':overhead,'rss':row_rss}
     # A restarted backend temporarily has no lease, but its live proxy still
     # owns queued demand. Do not let peers steal that claimant's fair target.
     unleased=set(peers)-set(leases)
@@ -568,25 +713,28 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
                     or type(record.get('expires')) not in (int,float) or not now<record['expires']<float('inf')
                     or type(record.get('wanted')) is not int or type(record.get('ceiling')) is not int
                     or not 1<=record['wanted']<=record['ceiling']<=128):continue
-            minimum=record['minimumMiB']
-            if type(minimum) is not int or minimum<rss+48+p['opcacheMiB']:continue
-            claims[path.name]={'wanted':record['wanted'],'overhead':minimum-rss};unleased.discard(path.name)
+            minimum=record['minimumMiB'];peer_rss=record.get('workerChargeMiB',int(p['workerRssMiB']))
+            if type(peer_rss) is not int or peer_rss<1:peer_rss=int(p['workerRssMiB'])
+            if type(minimum) is not int or minimum<peer_rss+floor_overhead:continue
+            claims[path.name]={'wanted':record['wanted'],'overhead':minimum-peer_rss,'rss':peer_rss};unleased.discard(path.name)
         except (OSError,ValueError,TypeError,KeyError):continue
     for name in unleased:
         try:
             ticket=json.loads((RUN/'waiting'/name).read_text());minimum=ticket['minimumMiB'];cap=ticket['ceiling']
-            if type(minimum) is not int or minimum<rss+48+p['opcacheMiB'] or type(cap) is not int or not 1<=cap<=128:return fallback()
-            claims[name]={'wanted':cap,'overhead':minimum-rss}
+            peer_rss=ticket.get('workerChargeMiB',int(p['workerRssMiB']))
+            if type(peer_rss) is not int or peer_rss<1:peer_rss=int(p['workerRssMiB'])
+            if type(minimum) is not int or minimum<peer_rss+floor_overhead or type(cap) is not int or not 1<=cap<=128:return fallback()
+            claims[name]={'wanted':cap,'overhead':minimum-peer_rss,'rss':peer_rss}
         except (OSError,ValueError,TypeError,KeyError):return fallback()
     if len(claims)<2:return ceiling  # Idle peers must still receive an unfunded-demand ticket.
-    needed=idle_cost+sum(c['overhead']+rss*(max(int(own['runtimeMaxChildren']),c['wanted']) if n==unit else c['wanted']) for n,c in claims.items())
+    needed=idle_cost+sum(c['overhead']+c['rss']*(max(int(own['runtimeMaxChildren']),c['wanted']) if n==unit else c['wanted']) for n,c in claims.items())
     if needed<=p['phpBudgetMiB']:return ceiling
     available=p['phpBudgetMiB']-idle_cost-sum(c['overhead'] for c in claims.values());grants={name:0 for name in claims}
-    while available>=rss:
+    while True:
         changed=False
         for name in sorted(claims):
-            if grants[name]<claims[name]['wanted'] and available>=rss:
-                grants[name]+=1;available-=rss;changed=True
+            if grants[name]<claims[name]['wanted'] and available>=claims[name]['rss']:
+                grants[name]+=1;available-=claims[name]['rss'];changed=True
         if not changed:break
     return min(ceiling,max(1,grants[unit]))
 
@@ -617,13 +765,14 @@ def compact_idle_lease(unit, limits):
         children=(proc/'task'/str(pid)/'children').read_text().split()
         if len(children)>1:return False
         if children and not backend_drained(unit,RUN/(match[1]+'-'+match[2]+'.sock')):return False
-        cost=p['workerRssMiB']+48+p['opcacheMiB']+limits['memoryMiB']
+        rss=row_worker_charge(row,p)
+        cost=rss+master_charge(p)+limits['memoryMiB']
         charged=int((pathlib.Path('/sys/fs/cgroup'+expected)/'memory.current').read_text())
         if charged>cost*1048576:return False
-        previous=int(row['runtimeMaxChildren'])
+        previous=int(row['runtimeMaxChildren']);old_cost=int(row['costMiB'])
         row.update(runtimeMaxChildren=1,costMiB=cost,lastResizeAt=time.time(),idleCompacted=True)
         atomic(path,json.dumps(row))
-        return {'previous':previous,'ceiling':1,'releasedMiB':(previous-1)*p['workerRssMiB']}
+        return {'previous':previous,'ceiling':1,'releasedMiB':max(0,old_cost-cost)}
 
 
 def idle_peer_pressure(unit, limits):
@@ -633,10 +782,10 @@ def idle_peer_pressure(unit, limits):
         return peer_budget_pressure(leases,waiting_units(unit),p)
 
 
-def contention_ceiling(ceiling,relay_memory,p,pool_count):
+def contention_ceiling(ceiling,relay_memory,p,pool_count,rss=None):
     """Share a pressured cold grant; final admission still charges complete leases."""
-    overhead=48+p['opcacheMiB']+relay_memory
-    fair=int((p['phpBudgetMiB']/max(1,pool_count)-overhead)//p['workerRssMiB'])
+    overhead=master_charge(p)+relay_memory
+    fair=int((p['phpBudgetMiB']/max(1,pool_count)-overhead)//int(rss or p['workerRssMiB']))
     return min(ceiling,max(1,fair))
 
 
@@ -736,18 +885,19 @@ def elastic_regrant_plan(unit,limits,demand):
         if own.get('uid')!=uid:raise ValueError('Elastic runtime UID changed')
         native=int(own['nativeMaxChildren']);current=int(own['runtimeMaxChildren']);old_cost=int(own['costMiB'])
         if not 1<=native<=128:raise ValueError('Invalid elastic worker lease')
-        ceiling=runtime_ceiling(uid,native,p,limits['queue'],limits['timeout'])
+        rss=worker_charge(p,unit);minimum_mib=rss+master_charge(p)+limits['memoryMiB']
+        ceiling=runtime_ceiling(uid,native,p,limits['queue'],limits['timeout'],unit=unit)
         stored_ceiling=own.get('accountCeiling',native)
         if type(stored_ceiling) is not int or not 1<=stored_ceiling<=128:raise ValueError('Invalid elastic worker lease')
         if not 1<=current<=max(native,ceiling,stored_ceiling)<=128:raise ValueError('Invalid elastic worker lease')
-        publish_runtime_demand(unit,uid,ceiling,demand,p['workerRssMiB']+48+p['opcacheMiB']+limits['memoryMiB'])
+        publish_runtime_demand(unit,uid,ceiling,demand,minimum_mib)
         peers=waiting_units(unit)
         leases={path.name:json.loads(path.read_text()) for path in (RUN/'slots').glob('*.service')}
         target=fair_demand_ceiling(unit,ceiling,demand,leases,peers,p)
         waiting=RUN/'waiting';waiting.mkdir(mode=0o700,exist_ok=True);ticket=waiting/unit
         def request(cap):
             atomic(ticket,json.dumps({'mode':'elastic','uid':uid,'ceiling':cap,
-                'minimumMiB':p['workerRssMiB']+48+p['opcacheMiB']+limits['memoryMiB'],
+                'minimumMiB':minimum_mib,'workerChargeMiB':rss,
                 'expires':time.monotonic()+limits['timeout']+5}))
         if current>target:
             # No queued/forwarded request means this is an idle or post-response
@@ -773,16 +923,16 @@ def elastic_regrant_plan(unit,limits,demand):
         charged=int((group/unit/'memory.current').read_text())/1048576
         reserved=sum(int(row['costMiB']) for name,row in leases.items() if name!=unit)
         granted,_=demand_grant(min(target,max(current,demand)),limits['memoryMiB'],p,reserved,
-            available+min(old_cost,charged),account_available)
+            available+min(old_cost,charged),account_available,rss=rss)
         if granted>current:
             if own.get('relayEnforced') and elastic_proxy_ready(unit):
-                own.update(runtimeMaxChildren=granted,costMiB=granted*p['workerRssMiB']+48+p['opcacheMiB']+limits['memoryMiB'],lastResizeAt=time.time(),idleCompacted=False)
+                own.update(runtimeMaxChildren=granted,costMiB=granted*rss+master_charge(p)+limits['memoryMiB'],workerChargeMiB=rss,lastResizeAt=time.time(),idleCompacted=False)
                 atomic(lease,json.dumps(own));clear_elastic_demand(unit)
                 return {'ceiling':granted,'previous':current,'reasonDetail':'queued_demand_growth','liveGrowth':True}
             request(granted)
             return {'ceiling':granted,'previous':current,'reasonDetail':'queued_demand_growth'}
-        next_cost=(current+1)*p['workerRssMiB']+48+p['opcacheMiB']+limits['memoryMiB']
-        if account_available>=next_cost and available-p['hostReserveMiB']>=p['workerRssMiB']:
+        next_cost=(current+1)*rss+master_charge(p)+limits['memoryMiB']
+        if account_available>=next_cost and available-p['hostReserveMiB']>=rss:
             request(target)  # Partial grants must advertise unsatisfied demand too.
         else:clear_elastic_demand(unit)
         return None
@@ -844,7 +994,7 @@ def reconcile(version,restart=False):
             staged=BASE/(version+'-'+row['user']+'-syntax.conf');atomic(staged,pool_config(version,row))
             try:validate_fpm([str(paths(version)/'sbin/php-fpm'),'-t','-y',str(staged),'-c',str(paths(version)/'etc/php.ini'),'-d','opcache.memory_consumption='+str(p['opcacheMiB'])])
             finally:staged.unlink(missing_ok=True)
-        hashes={r['user']:hashlib.sha256((r['pool']+r['global']+str(r['uid'])+json.dumps(p,sort_keys=True)+CAPACITY_MODEL_VERSION).encode()).hexdigest() for r in rows}
+        hashes={r['user']:hashlib.sha256((r['pool']+r['global']+str(r['uid'])+json.dumps(configuration_policy(p),sort_keys=True)+CAPACITY_MODEL_VERSION).encode()).hexdigest() for r in rows}
         for r in old['pools']:
             if restart or r['user'] not in hashes or r.get('hash')!=hashes.get(r['user']):stop_pool(version,r,r['user'] not in hashes)
         for row in rows:
@@ -912,7 +1062,10 @@ def admit(unit,children):
     if children<1 or children>128:raise ValueError('Invalid worker count')
     if not re.fullmatch(r'wpiso-fpm-php\d{2,3}-[a-z_][a-z0-9_-]*\.service',unit):raise ValueError('Invalid admission unit')
     slots=RUN/'slots';slots.mkdir(mode=0o700,exist_ok=True);p=policy()
-    deadline=time.monotonic()+3
+    # Idle warm peers re-check yield pressure about once a second and must
+    # prove their backend drained; 3 s rejected requests a moment before an
+    # idle pool released its reservation.
+    deadline=time.monotonic()+int(p.get('admissionWaitSeconds',10))
     waiting=RUN/'waiting';waiting.mkdir(mode=0o700,exist_ok=True);ticket=waiting/unit
     grant_ceiling=children
     regrant_cap=None
@@ -935,7 +1088,8 @@ def admit(unit,children):
                 value=re.search(r'^\s*listen.backlog\s*=\s*(\d+)',pool,re.M)
                 backlog=int(value[1]) if value else 511
                 timeout=request_seconds(pool,p.get('requestTimeoutSeconds',120))
-                try:ceiling=runtime_ceiling(actual_uid,children,p,backlog,timeout)
+                rss=worker_charge(p,unit)
+                try:ceiling=runtime_ceiling(actual_uid,children,p,backlog,timeout,unit=unit)
                 except (ValueError,OSError):
                     print(json.dumps({'event':'php_admission','at':time.time(),'unit':unit,'reason':'account_limits'}),file=sys.stderr,flush=True)
                     raise
@@ -964,26 +1118,26 @@ def admit(unit,children):
                         'accountMemoryAccounting':'clean-inactive-file-v1'}
                 peer_demand=waiting_units(unit)
                 if peer_demand:
-                    grant_ceiling=min(grant_ceiling,contention_ceiling(ceiling,relay['memoryMiB'],p,len({x.name for x in lease_paths}|peer_demand|{unit})))
+                    grant_ceiling=min(grant_ceiling,contention_ceiling(ceiling,relay['memoryMiB'],p,len({x.name for x in lease_paths}|peer_demand|{unit}),rss=rss))
                 relay_enforced=dynamic and elastic_proxy_ready(unit)
                 # One cold request needs one reservation. Verified relays can
                 # acquire further capacity before dispatching queued requests.
                 if relay_enforced and not regrant:grant_ceiling=min(grant_ceiling,1)
-                granted,cost=demand_grant(min(ceiling,grant_ceiling),relay['memoryMiB'],p,reserved,available,account_available)
+                granted,cost=demand_grant(min(ceiling,grant_ceiling),relay['memoryMiB'],p,reserved,available,account_available,rss=rss)
                 eligible=granted>=1 if dynamic else (granted==children and len(list(slots.iterdir()))<p['maxActivePools'])
                 if eligible:
                     if dynamic:atomic(pool_path,private_backend(runtime_pool(pool,ceiling if relay_enforced else granted)))
-                    atomic(lease,json.dumps({'costMiB':cost,'startedAt':time.time(),
+                    atomic(lease,json.dumps({'costMiB':cost,'workerChargeMiB':rss,'startedAt':time.time(),
                         'nativeMaxChildren':children,'accountCeiling':ceiling,'runtimeMaxChildren':granted,
                         'contentionCeiling':min(ceiling,grant_ceiling),'relayEnforced':relay_enforced,'fpmMaxChildren':ceiling if relay_enforced else granted,'uid':actual_uid,'mode':'account-aware' if dynamic else 'global-default',**accounting}));return
                 # Do not recycle other accounts for this account's own RAM shortage.
-                minimum=p['workerRssMiB']+48+p['opcacheMiB']+relay['memoryMiB']
+                minimum=rss+master_charge(p)+relay['memoryMiB']
                 if dynamic and account_available>=minimum:
                     peers={x.name for x in lease_paths}|waiting_units()|{unit}
-                    grant_ceiling=min(grant_ceiling,contention_ceiling(ceiling,relay['memoryMiB'],p,len(peers)))
-                    atomic(ticket,json.dumps({'expires':deadline,'uid':actual_uid,'ceiling':grant_ceiling,'minimumMiB':minimum}))
+                    grant_ceiling=min(grant_ceiling,contention_ceiling(ceiling,relay['memoryMiB'],p,len(peers),rss=rss))
+                    atomic(ticket,json.dumps({'expires':deadline,'uid':actual_uid,'ceiling':grant_ceiling,'minimumMiB':minimum,'workerChargeMiB':rss}))
             if time.monotonic()>=deadline:
-                minimum=p['workerRssMiB']+48+p['opcacheMiB']+relay['memoryMiB']
+                minimum=rss+master_charge(p)+relay['memoryMiB']
                 reasons=[]
                 if available-p['hostReserveMiB']<minimum:reasons.append('host_reserve')
                 if p['phpBudgetMiB']-reserved<minimum:reasons.append('shared_php_budget')
@@ -992,6 +1146,12 @@ def admit(unit,children):
                 for reason in reasons or ['account_limits']:
                     print(json.dumps({'event':'php_admission','at':time.time(),'unit':unit,'reason':reason,
                         'availableMiB':available,'reservedMiB':reserved,'accountAvailableMiB':account_available}),file=sys.stderr,flush=True)
+                try:
+                    stats=RUN/'stats';stats.mkdir(mode=0o700,exist_ok=True)
+                    with open(stats/'admission-rejects.log','a',encoding='utf-8') as handle:
+                        handle.write(json.dumps({'at':time.time(),'unit':unit,'reasons':reasons or ['account_limits']})+'\n')
+                except OSError:
+                    pass
                 raise RuntimeError('Host PHP admission budget full after bounded wait; no shared fallback')
             time.sleep(.25)
     finally:
@@ -1036,6 +1196,11 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
     pending=queue.Queue(maxsize=limits['queue']);lock=threading.Lock();start_lock=threading.Lock()
     stopping=threading.Event();activity={'last':time.monotonic(),'active':0,'forwarded':0}
     dispatch=threading.Condition(lock);draining=False;regrant=None;rebalance_after=0;shrink_after=0;drain_deadline=0;dispatch_limit=1 if stop_backend else limits['workers']
+    footprint_after=0;footprint_uid=None
+    footprint_match=re.fullmatch(r'wpiso-fpm-(php\d{2,3})-([a-z_][a-z0-9_-]*)\.service',unit)
+    if footprint_match:
+        try:footprint_uid=pwd.getpwnam(footprint_match[2]).pw_uid
+        except KeyError:footprint_uid=None
     old_signals={}
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM,signal.SIGINT):
@@ -1122,6 +1287,16 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
             if quiescent and host_reserve_mib:
                 try:available=int(next(x.split()[1] for x in pathlib.Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))//1024
                 except (OSError,ValueError,StopIteration):pass
+            if stop_backend and footprint_uid is not None and time.monotonic()>=footprint_after:
+                try:
+                    footprint_after=time.monotonic()+max(5,int(policy().get('footprintSampleSeconds',15)))
+                    learn_worker_footprint(unit,footprint_uid)
+                except FileNotFoundError:
+                    # Pool cgroup not created yet (backend still starting): retry soon, no noise.
+                    footprint_after=time.monotonic()+5
+                except Exception as error:
+                    footprint_after=time.monotonic()+60
+                    diagnostic('footprint_unavailable',error=type(error).__name__)
             if stop_backend and time.monotonic()>=rebalance_after and not draining:
                 rebalance_after=time.monotonic()+1
                 try:
@@ -1540,9 +1715,9 @@ def _onboard(version):
                         if os.readlink(d/'exe') == str(p/'sbin/php-fpm') and b'master process' in (d/'cmdline').read_bytes():
                             remaining.append(d.name)
                     except (FileNotFoundError, ProcessLookupError, PermissionError): pass
-                    if not remaining: break
-                    if time.monotonic() > deadline: raise RuntimeError('Native FPM master remains; complete maintenance stop first: ' + version)
-                    time.sleep(.1)
+                if not remaining: break
+                if time.monotonic() > deadline: raise RuntimeError('Native FPM master remains; complete maintenance stop first: ' + version)
+                time.sleep(.1)
         elif (p/'bin/fpmctl'+version[3:]).is_file():
             shutil.copy2(p/'bin/fpmctl'+version[3:], backups/version)
         atomic(ctl, wrapper(version), 0o755)
@@ -1638,8 +1813,19 @@ def graceful_reload(version):
 
 
 def heal_launcher(version):
+    # Only onboarded versions use the isolation wrapper. A newly installed PHP
+    # keeps its vendor launcher until transactional onboarding replaces it;
+    # overwriting it here made the version unstartable and never "stable".
+    if not is_managed(version):
+        return
     p = paths(version)
     ctl = p / 'bin/fpmctl'
+    if ctl.is_file() and not ctl.is_symlink():
+        try:
+            if ctl.read_text() == wrapper(version):
+                return
+        except (OSError, UnicodeDecodeError):
+            pass
     if ctl.is_symlink():
         try: ctl.unlink()
         except OSError: pass
@@ -1672,6 +1858,10 @@ def detect_webuzo_default_php(universal_path=UNIVERSAL_PHP, apps_dir=APPS):
                     return cand
         except OSError:
             pass
+        # Webuzo's own setting is authoritative. If it cannot be read (format
+        # change, mid-update) leave the CLI symlinks alone rather than jumping
+        # to the newest installed version.
+        return None
 
     installed_versions = sorted(
         [p.name for p in pathlib.Path(apps_dir).glob('php*') if re.fullmatch(r'php\d{2,3}', p.name) and
@@ -1777,6 +1967,10 @@ def heal_environment(version):
         sync_default_php_symlinks()
     except Exception:
         pass
+    if not is_managed(version):
+        # Do not rewrite ini/extension layout of a PHP Webuzo may still be
+        # installing; onboarding repairs it once the version is stable.
+        return
     heal_launcher(version)
     p = paths(version)
     etc = p / 'etc'

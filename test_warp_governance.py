@@ -458,6 +458,7 @@ class WarpGovernanceTestCase(unittest.TestCase):
         with mock.patch.dict(os.environ, {'RUNTIME_DIRECTORY': '/run/uniselv-resman', 'XDG_RUNTIME_DIR': '/run/user/1000'}), \
              mock.patch.object(pm, '_is_posix_host', return_value=True), \
              mock.patch('subprocess.run', side_effect=fake_run):
+            os.environ.pop('HOME', None)  # as under systemd; patch.dict restores it afterwards
             pm._run_warp_cli('/usr/bin/warp-cli', ['status'])
             mode_val, port_val = pm._get_warp_cli_settings('/usr/bin/warp-cli')
 

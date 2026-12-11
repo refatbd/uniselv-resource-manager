@@ -30,6 +30,23 @@ except ImportError:
     grp = None
 
 import openswoole_manager as osw_mgr
+import feature_prefs
+
+
+def _default_php_branch() -> str:
+    try:
+        import tuning
+        return tuning.default_php()
+    except Exception:
+        return 'php84'
+
+
+def _installed_php_branches() -> List[str]:
+    try:
+        return [p.parent.parent.name for p in pathlib.Path('/usr/local/apps').glob('php*/bin/php')
+                if re.fullmatch(r'php\d{2,3}', p.parent.parent.name)]
+    except Exception:
+        return []
 
 PLATFORM_DIR = pathlib.Path('/var/lib/uniselv-resource-manager/platform')
 DEP_JOB_FILE = PLATFORM_DIR / 'dep_job.json'
@@ -498,7 +515,7 @@ def _install_composer_verified() -> Tuple[bool, str]:
     """Download and install Composer into /usr/local/bin/composer using SHA-384 verification."""
     php_bin = osw_mgr._pick_latest_php_bin() if hasattr(osw_mgr, '_pick_latest_php_bin') else ''
     if not php_bin:
-        for branch in ('php84', 'php83', 'php82', 'php81'):
+        for branch in sorted({_default_php_branch(), *_installed_php_branches()}, key=lambda b: (b != _default_php_branch(), -int(b[3:]))):
             cand = f'/usr/local/apps/{branch}/bin/php'
             if os.path.isfile(cand) and os.access(cand, os.X_OK):
                 php_bin = cand
@@ -1451,7 +1468,7 @@ def _extract_min_php_tuple(constraint: str) -> Optional[Tuple[int, int]]:
 def pick_recommended_php(available_php: Optional[List[str]], php_constraint: str = '') -> str:
     branches = sorted((b for b in (available_php or []) if _branch_ver_tuple(b) > (0, 0)), key=_branch_ver_tuple)
     if not branches:
-        return 'php84'
+        return _default_php_branch()
     min_ver = _extract_min_php_tuple(php_constraint)
     if min_ver:
         compat = [b for b in branches if _branch_ver_tuple(b) >= min_ver]
@@ -1529,8 +1546,12 @@ def discover_laravel_apps(username: str, home_override: Optional[str] = None, av
     return apps
 
 
-def get_user_platform_permissions(db_path: str, username: str) -> Dict[str, bool]:
-    """Resolve effective per-user platform permissions: account override > enduser role baseline > defaults."""
+def get_user_platform_permissions(db_path: str, username: str, include_user_choice: bool = True) -> Dict[str, bool]:
+    """Resolve per-user platform permissions: account override > enduser role baseline > defaults.
+
+    By default the result is what the account may actually use: the administrator's grant AND the
+    customer's own on/off switch (feature_prefs). Pass include_user_choice=False for the grant alone.
+    """
     resolved = dict(PLATFORM_PERMISSION_DEFAULTS)
     if not db_path or not os.path.exists(db_path) or not username:
         return resolved
@@ -1551,7 +1572,15 @@ def get_user_platform_permissions(db_path: str, username: str) -> Dict[str, bool
         pass
     finally:
         conn.close()
+    if include_user_choice:
+        choices = feature_prefs.get_choices(db_path, username)
+        resolved = {k: bool(v) and choices.get(k, True) for k, v in resolved.items()}
     return resolved
+
+
+def get_user_platform_grants(db_path: str, username: str) -> Dict[str, bool]:
+    """What the administrator allows, ignoring the customer's own switches."""
+    return get_user_platform_permissions(db_path, username, include_user_choice=False)
 
 
 def set_user_platform_permissions(
@@ -1610,7 +1639,8 @@ def set_user_platform_permissions(
     return {
         'success': True,
         'username': username,
-        'permissions': get_user_platform_permissions(db_path, username),
+        'permissions': get_user_platform_grants(db_path, username),
+        'user_choices': feature_prefs.get_choices(db_path, username),
         'enforcement': enforcement,
     }
 
@@ -1672,7 +1702,7 @@ def _parse_user_supervisor_dropin(
             continue
         php_tok, art_tok = tokens[0], tokens[1]
         if php_tok == 'php':
-            php_tok = '/usr/bin/php' if os.path.isfile('/usr/bin/php') else '/usr/local/apps/php84/bin/php'
+            php_tok = '/usr/bin/php' if os.path.isfile('/usr/bin/php') else f'/usr/local/apps/{_default_php_branch()}/bin/php'
         elif not re.fullmatch(r'/usr/local/apps/php\d{2,3}/bin/php|/usr/bin/php[\d.]*', php_tok):
             continue
         raw_dir = (cp.get(sec, 'directory', fallback='') or '').strip()
@@ -2210,7 +2240,7 @@ def _discover_available_php_branches(apps_root: Optional[pathlib.Path] = None) -
             if re.fullmatch(r'php\d{2,3}', name) and (os.name == 'nt' or os.access(p, os.X_OK)):
                 found.append(name)
     found = sorted(set(found), key=lambda b: (int(b[3:]), b))
-    return found or ['php84']
+    return found or [_default_php_branch()]
 
 
 def list_laravel_services(collector: Any, db_path: str, target_user: Optional[str] = None) -> Dict[str, Any]:
@@ -2386,7 +2416,7 @@ def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, p
         except KeyError:
             group_name = username
 
-    php_branch = str(params.get('php_branch') or 'php84').strip()
+    php_branch = str(params.get('php_branch') or _default_php_branch()).strip()
     if not re.fullmatch(r'php\d{2,3}', php_branch):
         return {'success': False, 'error': 'Invalid php_branch'}
     php_bin = f'/usr/local/apps/{php_branch}/bin/php'
@@ -3717,7 +3747,7 @@ def get_platform_overview_payload(collector: Any, db_path: str, target_user: Opt
     redis_st = get_redis_isolation_status(collector, db_path)
     ports = list_all_port_allocations(collector, db_path)
     port_inv = get_server_port_inventory(collector, db_path)
-    user_perms = {u: get_user_platform_permissions(db_path, u) for u in (lrv.get('accounts') or [])}
+    user_perms = {u: get_user_platform_grants(db_path, u) for u in (lrv.get('accounts') or [])}
     chrome_st = get_chrome_engine_status(collector, db_path)
     warp_st = get_warp_engine_status(collector, db_path)
     return {
@@ -3815,15 +3845,17 @@ def get_chrome_engine_status(collector: Any, db_path: str) -> Dict[str, Any]:
     allowed_users: List[str] = []
     user_matrix: List[Dict[str, Any]] = []
     for uname, uinfo in sorted(users.items()):
-        perms = get_user_platform_permissions(db_path, uname)
+        perms = get_user_platform_grants(db_path, uname)
         granted = bool(perms.get('platform_chrome', False))
+        user_on = feature_prefs.is_on(db_path, uname, 'platform_chrome')
         if granted:
             allowed_users.append(uname)
         user_matrix.append({
             'username': uname,
             'plan_name': uinfo.get('plan_name', 'default'),
             'granted': granted,
-            'effective_allowed': globally_on and granted,
+            'user_enabled': user_on,
+            'effective_allowed': globally_on and granted and user_on,
             'in_os_group': uname in current_members
         })
 
@@ -4189,10 +4221,11 @@ def save_user_chrome_permissions(collector: Any, db_path: str, admin_user: str, 
 
 def get_user_chrome_info(collector: Any, db_path: str, username: str) -> Dict[str, Any]:
     """Returns enduser view of Chrome Engine availability, permissions, path, and active instances."""
-    perms = get_user_platform_permissions(db_path, username)
+    perms = get_user_platform_grants(db_path, username)
     settings = load_platform_settings(db_path)
     globally_on = settings.get('platform_chrome_enabled', '1') != '0'
     permitted = bool(perms.get('platform_chrome', False))
+    user_on = feature_prefs.is_on(db_path, username, 'platform_chrome')
 
     bin_path = _find_chrome_binary()
     version_str = ''
@@ -4230,7 +4263,8 @@ def get_user_chrome_info(collector: Any, db_path: str, username: str) -> Dict[st
         'executable_path': bin_path or '/usr/bin/google-chrome',
         'globally_enabled': globally_on,
         'account_permitted': permitted,
-        'effective_allowed': globally_on and permitted,
+        'user_enabled': user_on,
+        'effective_allowed': globally_on and permitted and user_on,
         'running_processes': user_procs,
         'running_count': len(user_procs),
         'max_concurrent': int(settings.get('platform_chrome_max_concurrent', '2') or 2),
@@ -4248,7 +4282,9 @@ def run_user_chrome_test(username: str, db_path: str, is_admin: bool = False) ->
     if not allowed:
         return {
             'success': False,
-            'error': 'Chrome Engine access is disabled for this account by administrator policy.'
+            'error': ('Headless Chrome is switched off in your Feature Switches.'
+                      if is_admin is False and get_user_platform_grants(db_path, username).get('platform_chrome') and globally_on
+                      else 'Chrome Engine access is disabled for this account by administrator policy.')
         }
 
     bin_path = _find_chrome_binary()
@@ -4788,6 +4824,10 @@ def build_warp_nftables_ruleset(proxy_port: int, globally_enabled: bool, allowed
         f'        oifname "lo" tcp dport {port} meta skuid 0 accept',
     ]
     if globally_enabled and clean_uids:
+        # Count-only rules (no verdict): per-account WARP usage for the admin panel.
+        for u in clean_uids:
+            lines.append(f'        oifname "lo" tcp dport {port} meta skuid {u} tcp flags & (syn | ack) == syn counter comment "uniselv-conn-{u}"')
+            lines.append(f'        oifname "lo" tcp dport {port} meta skuid {u} counter comment "uniselv-bytes-{u}"')
         uid_set = ', '.join(str(u) for u in clean_uids)
         lines.append(f'        oifname "lo" tcp dport {port} meta skuid {{ {uid_set} }} accept')
     lines.extend([
@@ -4797,6 +4837,33 @@ def build_warp_nftables_ruleset(proxy_port: int, globally_enabled: bool, allowed
         '',
     ])
     return '\n'.join(lines)
+
+
+def parse_warp_usage_counters(nft_output: str) -> Dict[int, Dict[str, int]]:
+    """Read the per-account count rules: {uid: {'connections': n, 'bytes_sent': b}}."""
+    usage: Dict[int, Dict[str, int]] = {}
+    for line in str(nft_output or '').splitlines():
+        m = re.search(r'counter packets (\d+) bytes (\d+).*comment "uniselv-(conn|bytes)-(\d+)"', line)
+        if not m:
+            continue
+        uid = int(m.group(4))
+        row = usage.setdefault(uid, {'connections': 0, 'bytes_sent': 0})
+        if m.group(3) == 'conn':
+            row['connections'] = int(m.group(1))
+        else:
+            row['bytes_sent'] = int(m.group(2))
+    return usage
+
+
+def read_warp_usage_counters() -> Dict[int, Dict[str, int]]:
+    nft_bin = _find_nft_bin()
+    if not _is_posix_host() or not nft_bin:
+        return {}
+    try:
+        r = subprocess.run([nft_bin, 'list', 'table', 'inet', WARP_NFT_TABLE], capture_output=True, text=True, timeout=5)
+        return parse_warp_usage_counters(r.stdout) if r.returncode == 0 else {}
+    except Exception:
+        return {}
 
 
 def _apply_warp_nftables(proxy_port: int, globally_enabled: bool, allowed_uids: List[int]) -> Tuple[bool, str]:
@@ -4972,9 +5039,11 @@ def get_warp_engine_status(collector: Any, db_path: str) -> Dict[str, Any]:
 
     allowed_users: List[str] = []
     user_matrix: List[Dict[str, Any]] = []
+    usage_by_uid = read_warp_usage_counters()
     for uname, uinfo in sorted(users.items()):
-        perms = get_user_platform_permissions(db_path, uname)
+        perms = get_user_platform_grants(db_path, uname)
         granted = bool(perms.get('platform_warp', False))
+        user_on = feature_prefs.is_on(db_path, uname, 'platform_warp')
         if granted:
             allowed_users.append(uname)
         uid_val = int(uinfo.get('uid', 0) or 0)
@@ -4985,7 +5054,9 @@ def get_warp_engine_status(collector: Any, db_path: str) -> Dict[str, Any]:
             'uid': uid_val,
             'plan_name': uinfo.get('plan_name', 'default'),
             'granted': granted,
-            'effective_allowed': globally_on and granted,
+            'user_enabled': user_on,
+            'effective_allowed': globally_on and granted and user_on,
+            'usage': usage_by_uid.get(int(uid_val or 0), {'connections': 0, 'bytes_sent': 0}),
             'in_os_group': uname in current_members,
         })
 
@@ -5487,10 +5558,11 @@ def recheck_warp_csf_and_connect(collector: Any, db_path: str, actor: str = 'adm
 
 def get_user_warp_info(collector: Any, db_path: str, username: str) -> Dict[str, Any]:
     """Return enduser view of Cloudflare WARP Proxy availability, permissions, and endpoint."""
-    perms = get_user_platform_permissions(db_path, username)
+    perms = get_user_platform_grants(db_path, username)
     settings = load_platform_settings(db_path)
     globally_on = settings.get('platform_warp_enabled', '1') != '0'
     permitted = bool(perms.get('platform_warp', False))
+    user_on = feature_prefs.is_on(db_path, username, 'platform_warp')
     proxy_port = _get_warp_proxy_port(settings)
     license_configured = settings.get('platform_warp_license_configured', '0') == '1'
     bin_path = _find_warp_cli()
@@ -5511,7 +5583,8 @@ def get_user_warp_info(collector: Any, db_path: str, username: str) -> Dict[str,
         'connected': connected,
         'globally_enabled': globally_on,
         'account_permitted': permitted,
-        'effective_allowed': globally_on and permitted,
+        'user_enabled': user_on,
+        'effective_allowed': globally_on and permitted and user_on,
         'proxy_host': '127.0.0.1',
         'proxy_port': proxy_port,
         'proxy_url': f'socks5h://127.0.0.1:{proxy_port}',
@@ -5531,7 +5604,9 @@ def run_user_warp_test(username: str, db_path: str, is_admin: bool = False) -> D
     if not allowed:
         return {
             'success': False,
-            'error': 'Cloudflare WARP Proxy access is disabled for this account by administrator policy.',
+            'error': ('Cloudflare WARP is switched off in your Feature Switches.'
+                      if get_user_platform_grants(db_path, username).get('platform_warp') and globally_on
+                      else 'Cloudflare WARP Proxy access is disabled for this account by administrator policy.'),
         }
 
     if not _find_warp_cli():
@@ -5745,8 +5820,8 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
         max_workers = budget.get('max_queue_workers', 1)
         queue_allowed = budget.get('queue_allowed', True)
 
-        php_branches = lrv.get('php_branches', ['php84'])
-        latest_php = php_branches[-1] if php_branches else 'php84'
+        php_branches = lrv.get('php_branches', [_default_php_branch()])
+        latest_php = php_branches[-1] if php_branches else _default_php_branch()
         php_bin = f'/usr/local/apps/{latest_php}/bin/php'
         php_ok = os.path.isfile(php_bin)
 
@@ -5832,8 +5907,8 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
         cron_registered = len(sched_lines) > 0
 
         lrv = list_laravel_services(collector, db_path, target_user=username)
-        php_branches = lrv.get('php_branches', ['php84'])
-        latest_php = php_branches[-1] if php_branches else 'php84'
+        php_branches = lrv.get('php_branches', [_default_php_branch()])
+        latest_php = php_branches[-1] if php_branches else _default_php_branch()
         php_bin = f'/usr/local/apps/{latest_php}/bin/php'
 
         steps = [
@@ -6138,7 +6213,7 @@ def get_enduser_implementation_data(collector: Any, db_path: str, username: str)
             pass
 
     php_branches = list(reversed(_discover_available_php_branches()))
-    latest_php = php_branches[0] if php_branches else 'php84'
+    latest_php = php_branches[0] if php_branches else _default_php_branch()
     for b in php_branches:
         if os.path.isfile(f'/usr/local/apps/{b}/bin/php'):
             latest_php = b

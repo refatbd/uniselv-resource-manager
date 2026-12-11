@@ -22,6 +22,8 @@ from concurrent.futures import Future, TimeoutError as FutureTimeout
 import runtime_governance as governance
 import openswoole_manager
 import platform_manager
+import feature_prefs
+import tuning
 try:
     import fcntl
 except ImportError:
@@ -464,7 +466,129 @@ class IpcRequestHandler:
         finally:
             conn.close()
 
+    # ---------- customer feature switches (feature_prefs) ----------
+
+    def feature_grants(self, username: str) -> Dict[str, bool]:
+        """What the administrator allows this account, before the customer's own switches."""
+        grants = dict(platform_manager.get_user_platform_grants(self.db_path, username))
+        st = self.collector.settings
+        grants['can_stop_processes'] = bool(st.get('enduser_allow_kill', True)) and self.is_permission_granted(username, 'enduser', 'can_stop_processes')
+        grants['can_export_diagnostics'] = bool(st.get('enduser_allow_export', True)) and self.is_permission_granted(username, 'enduser', 'can_export_diagnostics')
+        grants['enduser_db_trace'] = bool(st.get('enduser_allow_db_trace', True))
+        return grants
+
+    def enduser_can(self, username: str, feature: str) -> bool:
+        """Administrator allows it AND the customer switched it on."""
+        return bool(self.feature_grants(username).get(feature)) and feature_prefs.is_on(self.db_path, username, feature)
+
+    def initialize_feature_prefs(self) -> Dict[str, Any]:
+        users = list((self.collector.get_webuzo_users() or {}).keys())
+        return feature_prefs.initialize(self.db_path, users, self.feature_grants)
+
+    def _feature_server_notes(self) -> Dict[str, str]:
+        ps = platform_manager.load_platform_settings(self.db_path)
+        off = 'Turned off for the whole server by your hosting provider'
+        notes = {}
+        if ps.get('platform_laravel_services_enabled', '1') == '0':
+            for k in ('platform_laravel_queue', 'platform_laravel_horizon', 'platform_laravel_reverb', 'platform_laravel_scheduler'):
+                notes[k] = off
+        if ps.get('platform_supervisor_enabled', '1') == '0':
+            notes['platform_supervisor'] = off
+        if ps.get('platform_chrome_enabled', '1') == '0':
+            notes['platform_chrome'] = off
+        if ps.get('platform_warp_enabled', '1') == '0':
+            notes['platform_warp'] = off
+        return notes
+
+    def action_get_enduser_features(self, username: str) -> Dict[str, Any]:
+        grants = self.feature_grants(username)
+        notes = self._feature_server_notes()
+        rows = feature_prefs.describe(grants, feature_prefs.get_choices(self.db_path, username))
+        for row in rows:
+            if row['allowed'] and notes.get(row['key']):
+                row['note'] = notes[row['key']]
+                row['active'] = False
+        return {'success': True, 'username': username, 'features': rows}
+
+    def action_save_enduser_feature(self, actor: str, username: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        feature = str(params.get('feature') or '')
+        if feature not in feature_prefs.FEATURE_KEYS:
+            return {'success': False, 'error': 'Unknown feature', 'status_code': 400}
+        enabled = params.get('enabled') in (True, 1, '1', 'true', 'True', 'on')
+        if enabled and not self.feature_grants(username).get(feature):
+            return {'success': False, 'error': 'Your hosting provider has not allowed this feature for your account.', 'status_code': 403}
+        feature_prefs.set_choice(self.db_path, username, feature, enabled)
+        try:
+            conn = self.get_db()
+            try:
+                conn.execute(
+                    "INSERT INTO audit_log (timestamp, actor, action, target_account, details_json) VALUES (?, ?, 'set_feature_switch', ?, ?)",
+                    (int(time.time()), actor or username, username, json.dumps({'feature': feature, 'enabled': enabled})))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        applied = {}
+        if feature in platform_manager.PLATFORM_PERMISSION_KEYS:
+            try:
+                if feature == 'platform_chrome':
+                    applied['chrome'] = platform_manager.sync_chrome_os_permissions(self.collector, self.db_path)
+                    if not enabled:
+                        platform_manager.kill_user_chrome_processes(username, self.collector, self.db_path)
+                elif feature == 'platform_warp':
+                    applied['warp'] = platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
+                applied['enforcement'] = platform_manager.enforce_platform_permissions(self.collector, self.db_path, target_user=username)
+            except Exception as exc:
+                applied['error'] = str(exc)
+        out = self.action_get_enduser_features(username)
+        out['saved'] = {'feature': feature, 'enabled': enabled}
+        out['applied_ok'] = 'error' not in applied
+        return out
+
+    def action_get_feature_matrix(self) -> Dict[str, Any]:
+        """Admin view: for every account and feature, what the admin allows and what the customer switched on."""
+        users = self.collector.get_webuzo_users() or {}
+        notes = self._feature_server_notes()
+        accounts = []
+        for uname in sorted(users):
+            grants = self.feature_grants(uname)
+            choices = feature_prefs.get_choices(self.db_path, uname)
+            cells = {}
+            for key in feature_prefs.FEATURE_KEYS:
+                allowed = bool(grants.get(key))
+                on = bool(choices.get(key))
+                cells[key] = {'allowed': allowed, 'enabled': on, 'active': allowed and on and not notes.get(key)}
+            accounts.append({'username': uname, 'plan_name': (users.get(uname) or {}).get('plan_name') or (users.get(uname) or {}).get('plan') or '',
+                             'cells': cells})
+        return {
+            'success': True,
+            'features': [{'key': f['key'], 'label': f['label'], 'group': f['group'],
+                          'per_account': f['key'] != 'enduser_db_trace', 'server_note': notes.get(f['key'], '')}
+                         for f in feature_prefs.FEATURES],
+            'accounts': accounts,
+        }
+
+    def refresh_feature_notices(self) -> int:
+        """Notify customers about features granted since the last check (any admin path)."""
+        users = self.collector.get_webuzo_users() or {}
+        return feature_prefs.sync_grant_notices(
+            self.db_path, list(users.keys()), self.feature_grants,
+            uid_for=lambda u: int((users.get(u) or {}).get('uid') or 0))
+
     def handle_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
+        result = self._handle_request(req)
+        action = str((req or {}).get('action') or '') if isinstance(req, dict) else ''
+        auth = (req or {}).get('auth') if isinstance(req, dict) else None
+        if isinstance(auth, dict) and auth.get('is_admin') and ('permission' in action or action in {
+                'set_warp_global_toggle', 'set_chrome_global_toggle', 'save_platform_settings', 'import_settings_bundle'}):
+            try:
+                self.refresh_feature_notices()
+            except Exception as e:
+                print(f"[Feature notices] {e}", file=sys.stderr)
+        return result
+
+    def _handle_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
         action = req.get('action')
         auth = req.get('auth', {})
         if not isinstance(auth, dict):
@@ -498,7 +622,8 @@ class IpcRequestHandler:
                     'get_enduser_openswoole', 'get_enduser_platform_services', 'save_laravel_service',
                     'control_laravel_service', 'sync_laravel_workers', 'enduser_redis_action', 'scan_app_logs', 'truncate_app_log',
                     'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
-                    'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'enduser_service_test'}
+                    'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'enduser_service_test',
+                    'get_enduser_features', 'save_enduser_feature'}
                 reseller_admin = {'get_admin_accounts', 'get_admin_account_detail', 'set_temporary_override', 'cancel_temporary_override', 'get_audit_log', 'get_admin_audit_limits', 'audit_limits'}
                 if action not in reseller_common | reseller_admin:
                     return {'error': 'Forbidden: Server-wide action requires root', 'status_code': 403}
@@ -575,6 +700,10 @@ class IpcRequestHandler:
             elif action == 'enduser_service_test':
                 srv = str(params.get('service') or 'all').strip().lower()
                 return platform_manager.run_enduser_service_test(self.collector, self.db_path, target_user, srv, params)
+            elif action == 'get_enduser_features':
+                return self.action_get_enduser_features(target_user)
+            elif action == 'save_enduser_feature':
+                return self.action_save_enduser_feature(user, target_user, params)
             elif action == 'get_branding_settings':
                 return self.action_get_branding_settings()
             elif action == 'process_webhook':
@@ -601,6 +730,8 @@ class IpcRequestHandler:
                 return self.action_cancel_temporary_override(user, params, is_reseller=is_reseller)
             elif action == 'get_active_resource_boosts':
                 return platform_manager.get_active_resource_boosts(self.collector, self.db_path)
+            elif action == 'get_feature_matrix':
+                return self.action_get_feature_matrix()
             elif action == 'get_permissions':
                 return self.action_get_permissions(params)
             elif action == 'save_account_permission':
@@ -1351,9 +1482,9 @@ class IpcRequestHandler:
                 'diskwrite': limits['diskwrite']
             },
             'permissions': {
-                'allow_kill': self.collector.settings.get('enduser_allow_kill', True),
-                'allow_export': self.collector.settings.get('enduser_allow_export', True),
-                'allow_db_trace': self.collector.settings.get('enduser_allow_db_trace', True),
+                'allow_kill': self.enduser_can(username, 'can_stop_processes'),
+                'allow_export': self.enduser_can(username, 'can_export_diagnostics'),
+                'allow_db_trace': self.enduser_can(username, 'enduser_db_trace'),
             },
             'thresholds': {
                 'alert_threshold_cpu': self.collector.settings.get('alert_threshold_cpu', 75),
@@ -1651,8 +1782,8 @@ class IpcRequestHandler:
         expected_start_time = int(params.get('start_time', 0))
 
         if not is_admin:
-            if not self.collector.settings.get('enduser_allow_kill', True) or not self.is_permission_granted(username, 'enduser', 'can_stop_processes'):
-                return {'error': f"Permission Denied: Process termination is disabled for account '{username}'.", 'status_code': 403}
+            if not self.enduser_can(username, 'can_stop_processes'):
+                return {'error': f"Permission Denied: Process termination is disabled for account '{username}' (by the administrator or in Feature Switches).", 'status_code': 403}
 
         if pid <= 1:
             return {'error': 'Invalid PID'}
@@ -1755,7 +1886,7 @@ class IpcRequestHandler:
         finally:
             conn.close()
 
-        allow_db_trace = self.collector.settings.get('enduser_allow_db_trace', True)
+        allow_db_trace = self.enduser_can(username, 'enduser_db_trace')
         snapshots = []
         for r in rows:
             snapshots.append({
@@ -1845,7 +1976,7 @@ class IpcRequestHandler:
             # 3. Format current snapshot detail
             current_snapshot = None
             if selected_snap_row:
-                allow_db_trace = self.collector.settings.get('enduser_allow_db_trace', True)
+                allow_db_trace = self.enduser_can(username, 'enduser_db_trace')
                 procs = json.loads(selected_snap_row['processes_json']) if selected_snap_row['processes_json'] else []
                 for p in procs:
                     if 'cpu_formatted' not in p:
@@ -1895,7 +2026,7 @@ class IpcRequestHandler:
             if not row:
                 return {'error': 'Snapshot not found or does not belong to specified user'}
 
-            allow_db_trace = self.collector.settings.get('enduser_allow_db_trace', True)
+            allow_db_trace = self.enduser_can(username, 'enduser_db_trace')
             procs = json.loads(row['processes_json']) if row['processes_json'] else []
             for p in procs:
                 if 'cpu_formatted' not in p:
@@ -2010,8 +2141,8 @@ class IpcRequestHandler:
 
     def action_enduser_support_export(self, username: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """U18: Selected-time-range support export with full telemetry, process, and diagnostics."""
-        if not self.collector.settings.get('enduser_allow_export', True) or not self.is_permission_granted(username, 'enduser', 'can_export_diagnostics'):
-            return {'error': f"Permission Denied: Diagnostic report export has been disabled for account '{username}'.", 'status_code': 403}
+        if not self.enduser_can(username, 'can_export_diagnostics'):
+            return {'error': f"Permission Denied: Diagnostic report export is disabled for account '{username}' (by the administrator or in Feature Switches).", 'status_code': 403}
 
         export_range = str(params.get('range', '24h'))
         dash = self.action_enduser_dashboard(username)
@@ -2319,6 +2450,8 @@ class IpcRequestHandler:
             platform_manager.enforce_platform_permissions(self.collector, self.db_path, target_user=username)
             if permission == 'platform_warp':
                 platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
+            if permission == 'platform_chrome':
+                platform_manager.sync_chrome_os_permissions(self.collector, self.db_path)
         return {
             'status': 'success',
             'username': username,
@@ -2360,6 +2493,8 @@ class IpcRequestHandler:
             platform_manager.enforce_platform_permissions(self.collector, self.db_path)
             if permission == 'platform_warp':
                 platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
+            if permission == 'platform_chrome':
+                platform_manager.sync_chrome_os_permissions(self.collector, self.db_path)
         return {
             'status': 'success',
             'role': role,
@@ -3107,7 +3242,17 @@ class IpcRequestHandler:
     def action_get_feature_settings(self) -> Dict[str, Any]:
         """Fetch all configurable feature settings, thresholds, and self-service toggles."""
         self.collector.reload_settings()
-        return {'success': True, 'settings': self.collector.settings}
+        try:
+            tuning_rows = tuning.describe(self.db_path)
+        except Exception as error:
+            tuning_rows = []
+            print('[Tuning Describe Error] ' + str(error), file=sys.stderr)
+        try:
+            import openssl_runtime
+            openssl_status = openssl_runtime.status()
+        except Exception as error:
+            openssl_status = {'error': str(error)}
+        return {'success': True, 'settings': self.collector.settings, 'tuning': tuning_rows, 'openssl': openssl_status}
 
     def action_save_feature_settings(self, admin_user: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """Atomically persist feature settings, audit changes, and update active daemon loop state."""
@@ -3174,6 +3319,9 @@ class IpcRequestHandler:
             clean_ex = re.sub(r'[^a-zA-Z0-9,\-_./]', '', ex)
             validated['watchdog_excluded_commands'] = clean_ex
 
+        tuning_before = tuning.snapshot(self.db_path, force=True)
+        validated.update(tuning.validate(params))
+
         if not validated:
             return {'error': 'No valid configuration parameters provided'}
 
@@ -3191,8 +3339,17 @@ class IpcRequestHandler:
 
         # Update collector's internal settings cache immediately
         self.collector.reload_settings()
-
-        return {'success': True, 'message': 'Configuration settings saved and applied successfully.', 'settings': self.collector.settings}
+        message = 'Configuration settings saved and applied successfully.'
+        try:
+            tuning_after = tuning.snapshot(self.db_path, force=True)
+            tuning.write_isolation_tuning(tuning_after)
+            restart_keys = tuning.changed_restart_keys(tuning_before, tuning_after)
+            if restart_keys:
+                message += ' The agent restarts in a few seconds to apply: ' + ', '.join(restart_keys) + '.'
+                threading.Timer(3.0, lambda: subprocess.run(['systemctl', '--no-block', 'restart', 'uniselv-resman-agent.service'], capture_output=True, timeout=20)).start()
+        except Exception as error:
+            message += ' Tuning mirror warning: ' + str(error)
+        return {'success': True, 'message': message, 'settings': self.collector.settings}
 
     def action_get_overload_protection_status(self) -> Dict[str, Any]:
         """Return live status of the runaway watchdog, tracked suspicious processes, and circuit breaker."""
@@ -4827,7 +4984,7 @@ class IpcRequestHandler:
         req_user = str(params.get('username') or '').strip()
         eff_user = req_user if (is_root_admin and req_user) else target_user
         app_path = str(params.get('app_path') or '').strip()
-        php_branch = str(params.get('php_branch') or 'php84').strip()
+        php_branch = str(params.get('php_branch') or tuning.default_php()).strip()
         op = str(params.get('operation') or 'status').strip().lower()
         return platform_manager.manage_laravel_scheduler_cron(
             self.collector, self.db_path, actor, eff_user, app_path=app_path, php_branch=php_branch, operation=op, is_admin=is_root_admin
@@ -4933,7 +5090,7 @@ class IpcRequestHandler:
         username = str(params.get('username') or '').strip()
         if not username:
             return {'success': False, 'error': 'Target account username is required'}
-        php_branch = str(params.get('php_branch') or 'php84').strip()
+        php_branch = str(params.get('php_branch') or tuning.default_php()).strip()
         return platform_manager.run_laravel_services_selftest(self.collector, self.db_path, username, php_branch=php_branch)
 
     def action_platform_redis_action(self, admin_user: str, params: Dict[str, Any]) -> Dict[str, Any]:

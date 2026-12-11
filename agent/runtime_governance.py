@@ -48,6 +48,10 @@ def detect_webuzo_default_php(universal_path=UNIVERSAL_PHP, apps_dir=APPS):
                     return cand
         except OSError:
             pass
+        # universal.php exists but its setting is unreadable (format change or
+        # mid-update): keep the current CLI links instead of jumping to the
+        # newest installed PHP (e.g. a freshly installed 8.5).
+        return None
 
     # Fallback to highest installed and valid PHP engine
     installed_versions = sorted(
@@ -193,6 +197,39 @@ def write_json(path, value):
 def command(args, timeout=20):
     r = subprocess.run(args, text=True, capture_output=True, timeout=timeout)
     return r.returncode, r.stdout.strip()
+
+
+TRANSITION_STATES = ('activating', 'deactivating', 'reloading', 'refreshing')
+
+
+def runtime_states(version):
+    _, mgr = command(['systemctl', 'is-active', 'wpiso-manager-'+version+'.service'])
+    _, health = command(['systemctl', 'is-active', 'wpiso-health-'+version+'.service'])
+    _, native_bridge = command(['systemctl', 'is-active', 'php-fpm'+version[3:]+'.service'])
+    return mgr, health, native_bridge
+
+
+def _settle_timeout(default=150):
+    try:
+        import tuning
+        return int(tuning.get('governance_settle_timeout_sec'))
+    except Exception:
+        return default
+
+
+def await_runtime_settled(version, timeout=None):
+    """Wait for a start/restart already in flight instead of stacking a second one on it.
+
+    A coordinator start runs a full pool reconciliation and routinely needs
+    30-70 s on a loaded host. Treating 'activating' as broken made the scan
+    launch a repair that restarted the same coordinator again (double outage).
+    """
+    deadline = time.time() + (timeout if timeout is not None else _settle_timeout())
+    while True:
+        states = runtime_states(version)
+        if not any(s in TRANSITION_STATES for s in states) or time.time() >= deadline:
+            return states
+        time.sleep(2)
 
 
 def registry():
@@ -539,10 +576,12 @@ def reconcile(automatic=True):
                 except (OSError, UnicodeDecodeError):
                     launcher_ok = False
                 parsed_pools = runtime.parse_pools((APPS/version/'etc/php-fpm.conf').read_text(), version, False)
-                _, mgr = command(['systemctl', 'is-active', 'wpiso-manager-'+version+'.service'])
-                _, health = command(['systemctl', 'is-active', 'wpiso-health-'+version+'.service'])
-                _, native_bridge = command(['systemctl', 'is-active', 'php-fpm'+version[3:]+'.service'])
+                mgr, health, native_bridge = await_runtime_settled(version)
                 entry.update(coordinator=mgr, healthMaster=health, nativeBridge=native_bridge, launcherMatches=launcher_ok)
+                if version in managed and any(s in TRANSITION_STATES for s in (mgr, health, native_bridge)):
+                    # Still starting after the bounded wait: never stack a repair restart on it.
+                    entry.update(state='waiting', reason='PHP runtime is still starting or reloading; re-checking next scan instead of restarting it again.')
+                    continue
                 needs = binary_changed or version not in managed or not launcher_ok or mgr != 'active' or health != 'active' or native_bridge != 'active'
                 if pending['pending']:
                     entry.update(state='blocked', reason='Pending lifecycle recovery requires review.')
@@ -559,9 +598,7 @@ def reconcile(automatic=True):
                         # Do not publish raw subprocess output (could include pool credentials).
                         if rc:
                             raise RuntimeError('Transactional onboarding failed; review lifecycle recovery and server journal.')
-                        _, mgr = command(['systemctl', 'is-active', 'wpiso-manager-'+version+'.service'])
-                        _, health = command(['systemctl', 'is-active', 'wpiso-health-'+version+'.service'])
-                        _, native_bridge = command(['systemctl', 'is-active', 'php-fpm'+version[3:]+'.service'])
+                        mgr, health, native_bridge = await_runtime_settled(version)
                         try:
                             launcher_ok = not ctl.is_symlink() and ctl.is_file() and ctl.read_text() == runtime.wrapper(version)
                         except (OSError, UnicodeDecodeError):
@@ -570,7 +607,14 @@ def reconcile(automatic=True):
                             raise RuntimeError('Post-operation service verification failed')
                         entry.update(state='healthy', pendingBinaryChange=False, managed=True, coordinator=mgr, healthMaster=health, nativeBridge=native_bridge,
                                      fingerprint=fingerprint(version), launcherMatches=True, reason='Transactional onboarding/repair and service checks passed.')
-                elif not profile or report['errors'] or mismatches:
+                elif mismatches and profile and not report['errors']:
+                    # Runtime is healthy; only the administrator's chosen values differ
+                    # from the reviewed generator profile. Informational, nothing blocked.
+                    short = lambda value: (str(value)[:24] + '...') if len(str(value)) > 27 else str(value)
+                    keys = sorted({f"{r['key']} (now {short(r.get('actual'))}, profile {short(r.get('expected'))})" for r in mismatches})
+                    entry.update(state='drift', settingsDrift=len(mismatches),
+                                 reason='Runtime healthy. Global settings differ from the reviewed profile: ' + ', '.join(keys[:8]) + (' ...' if len(keys) > 8 else '') + '. Update the profile or the settings if this is not intended.')
+                elif not profile or report['errors']:
                     entry.update(state='blocked', reason='Reviewed global settings missing, unreadable or different. Apply generator values globally for this PHP version; no per-user tuning is created.')
                 else:
                     entry.update(state='healthy', reason='Global settings, launcher and services match.')
