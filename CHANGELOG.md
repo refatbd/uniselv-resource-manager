@@ -1,3 +1,23 @@
+## 1.7.0 — 2026-12-11
+
+- **WebSocket Relay: Apache VirtualHost proxy routes without a terminal (`agent/extra_features.py`, `agent/ipc_server.py`, `agent/agent_daemon.py`, `plugin/assets/app-extras.js`)**:
+  - **Customer self-service**: customers route a path on one of their own Webuzo domains (for example `/app` for Laravel Reverb or `/socket.io`) to one of their own allocated ports, WebSockets included. Domain ownership is checked against `/var/webuzo/db/domains.db`, ports must be inside the account's 10-port block, paths are strictly validated, and accounts are limited to 10 relays and 12 changes per hour.
+  - **Fixed, safe template instead of RewriteMap**: each route is written as a `<Location>` block with `ProxyPass ... upgrade=websocket` (Apache 2.4.47+ through `mod_proxy_http`) or `ws://` through `mod_proxy_wstunnel` when only that is available, inside a marked `# BEGIN/END UNISELV WS RELAY` block in `/var/webuzo-data/apache2/custom/domains/<domain>.conf`. `SSLProxyEngine` is added only for TLS upstreams. Customer-supplied directives and `RewriteMap prg:` are never accepted.
+  - **Configtest-gated graceful reload with rollback**: `reconcile_ws_relays()` writes every changed file, runs `apachectl configtest` (restoring all files on failure without touching Apache), then reloads gracefully (restoring and reloading again if that fails). It runs on startup, every 5 minutes and after every permission or switch change, so revoked or switched-off relays leave Apache automatically.
+  - **Tests and diagnostics**: customer and admin **Test** checks the app port, the live Apache route and a real WebSocket handshake through the vhost, with a plain explanation for each status code. Admin **Check server** shows the Apache version, modules, configtest result and a preview without reloading.
+- **TLS client tools governance: curl-impersonate and Go utls (`agent/extra_features.py`)**:
+  - Discovers binaries already present in `/usr/local/bin`, `/usr/bin` and `/opt` (plus admin-added paths) and only uses root-owned files not writable by group or others. The plugin never downloads or installs these tools.
+  - Chrome-style access control: `uniselv-tlsclient` group, `0750` when on and `0700` when off, per-account POSIX ACLs, 5-minute drift healing. Off for the server by default.
+  - Services health table (`--version`), admin and customer live tests (`cdn-cgi/trace`), and `TLS_CLIENT_BIN` in the customer's **Copy Complete .env** (live relay URLs are added too).
+- **PHP 8.5 + OpenSSL 3.5 readiness (`get_laravel_stack_readiness()`)**: new `php85` entry probes `/usr/local/apps/php85/bin/php` with the UNISELV OpenSSL preload (web pool) and as plain CLI, reporting **READY**, **OPENSSL < 3.5** or **NOT INSTALLED** with both versions in Server Capabilities.
+- **Customer Feature Switches**: a feature now works only when the administrator allows it **and** the customer switches it on (`agent/feature_prefs.py`, 12 switches including WebSocket Relay and TLS client tools). Admin **Customer Feature Switches** matrix, in-panel notices when a feature becomes available, and server-side side effects (Chrome ACLs, WARP firewall, relays, TLS ACLs) applied on every change.
+- **UI and UX**:
+  - Styled confirmation dialogs replace all native `confirm()` prompts.
+  - WARP per-account **Usage** column (connections and bytes from count-only `nftables` counters).
+  - Customer page renamed to **Resource Usage** with plainer wording and a full Bangla translation layer (`i18n-bn.js`, `ux.js`).
+  - `app.js` split into `app.js` plus `app-features.js`, `app-usage.js`, `app-admin.js`, `app-openswoole.js`, `app-platform.js`, `app-services.js` and `app-extras.js` (no behaviour change).
+- **Help and tests**: new admin guides (`help-topic-wsrelay`, `help-topic-tlsclient`, `help-topic-php85`) and customer guides (`help-topic-guide-wsrelay`, `help-topic-guide-tlsclient`); new `test_extra_features.py` and `test_feature_prefs.py` (129 passing tests across the suite).
+
 ## 1.6.3 — 2026-12-06
 
 - **Cloudflare WARP Local SOCKS5 Proxy Governance & UID Firewall (`agent/platform_manager.py`, `agent/ipc_server.py`, `agent/agent_daemon.py`, `plugin/uniselv-resman.php`, `plugin/assets/app.js`, `plugin/views/{admin_help,enduser_help}.php`)**:

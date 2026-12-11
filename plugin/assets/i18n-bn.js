@@ -1087,3 +1087,38 @@ window.UNISELV_HINTS = {
 "PERIODIC_HOURLY": "প্রতি ঘণ্টার"
 });
 window.UNISELV_BN_PATTERNS.push(...[["^Snapshots \\($", "স্ন্যাপশট ("], ["^Notifications and events \\($", "নোটিফিকেশন ও ঘটনা ("], ["^(\\d+) / page$", "প্রতি পেজে $1"], ["^(\\d+) on$", "$1টি চালু"], ["^(\\d+) allowed by your provider$", "প্রোভাইডার $1টির অনুমতি দিয়েছেন"], ["^(\\d+) not allowed$", "$1টির অনুমতি নেই"], ["^PERMITTED \\(Max (\\d+)\\)$", "অনুমোদিত (সর্বোচ্চ $1)"], ["^PERMITTED \\(Max (\\d+) Workers\\)$", "অনুমোদিত (সর্বোচ্চ $1 ওয়ার্কার)"], ["^PERMITTED \\(Port (\\d+)\\)$", "অনুমোদিত (পোর্ট $1)"], ["^READY \\(Port (\\d+)\\)$", "প্রস্তুত (পোর্ট $1)"], ["^ACTIVE \\(Port (\\d+)\\)$", "চালু (পোর্ট $1)"], ["^READY \\((.*)\\)$", "প্রস্তুত ($1)"], ["^(\\d+) Total$", "মোট $1"], ["^(\\d+) Workers$", "$1 ওয়ার্কার"], ["^(\\d+) Tasks$", "$1টি টাস্ক"], ["^Max (\\d+) Concurrent$", "একসাথে সর্বোচ্চ $1"], ["^Max (\\d+)s · Cgroup isolated$", "সর্বোচ্চ $1 সেকেন্ড · আলাদা সীমায়"], ["^Assigned Dedicated Octane Port: (\\d+)$", "আপনার Octane পোর্ট: $1"], ["^Account experienced CPU throttling \\((\\d+) periods throttled, (.*) ms\\)$", "আপনার একাউন্ট CPU সীমা ছুঁয়েছে, তাই ধীর করা হয়েছে ($1 বার, $2 ms)"], ["^(.*) is now available for your account\\. Turn it on in Feature Switches when you need it\\.$", "$1 এখন আপনার একাউন্টে ব্যবহার করা যাবে। দরকার হলে ফিচার সুইচ থেকে চালু করুন।"], ["^Upgrade to '(.*)' recommended to alleviate observed bottlenecks \\((.*) evaluated\\)\\.$", "সমস্যা কমাতে '$1' প্ল্যানে আপগ্রেড করার পরামর্শ ($2 দেখে)।"], ["^Measured trend: (\\d+) samples since this page opened, up to 5 minutes\\. Each card uses its own vertical scale\\.$", "পেজ খোলার পর $1টি নমুনা (সর্বোচ্চ ৫ মিনিট)। প্রতিটি কার্ডের নিজস্ব স্কেল।"], ["^Active Headless Instances: (\\d+) \\(No background Chrome processes consuming server memory\\)$", "চলমান Chrome: $1 (কোনো Chrome মেমরি নিচ্ছে না)"], ["^\\((.*)\\) • Assigned Plan:$", "($1) • প্ল্যান:"], ["^\\(App: (.*) \\| Cache: (.*)\\)$", "(অ্যাপ: $1 | ক্যাশ: $2)"], ["^Read: (.*) \\| Write: (.*) \\| IOPS: (.*) \\| Limit: (.*)$", "পড়া: $1 | লেখা: $2 | IOPS: $3 | সীমা: $4"], ["^Set assigned WebSocket port (\\d+) directly in your project's Reverb/Broadcasting settings\\.$", "প্রজেক্টের Reverb/Broadcasting সেটিংসে WebSocket পোর্ট $1 বসান।"]]);
+(function (add) { Object.keys(add).forEach(function (k) { if (!(k in window.UNISELV_BN)) window.UNISELV_BN[k] = add[k]; }); })({
+"WebSocket Relay": "WebSocket রিলে",
+"Send a path on your domain (like /app or /socket.io) to your own app port, WebSockets included. No .htaccess or terminal needed.": "আপনার ডোমেইনের একটি পাথ (যেমন /app বা /socket.io) আপনার নিজের অ্যাপ পোর্টে পাঠান, WebSocket সহ। .htaccess বা টার্মিনাল লাগবে না।",
+"Route a path on your domain (like /app) to your own app port, with WebSockets, through Apache.": "Apache দিয়ে আপনার ডোমেইনের একটি পাথ (যেমন /app) আপনার নিজের অ্যাপ পোর্টে পাঠান, WebSocket সহ।",
+"TLS client tools": "TLS ক্লায়েন্ট টুল",
+"Run the server's curl-impersonate / utls tools from your code.": "আপনার কোড থেকে সার্ভারের curl-impersonate / utls টুল চালান।",
+"curl-impersonate / utls tools installed by your hosting provider, for API clients that need a browser-like TLS handshake.": "হোস্টিং প্রোভাইডারের ইনস্টল করা curl-impersonate / utls টুল, যেসব API ব্রাউজারের মতো TLS সংযোগ চায় তাদের জন্য।",
+"Guide": "গাইড",
+"Test": "টেস্ট",
+"Pause": "বিরতি",
+"Resume": "আবার চালু",
+"Remove": "সরান",
+"LIVE": "চালু",
+"PAUSED": "বিরতিতে",
+"NOT ACTIVE": "সক্রিয় নয়",
+"Domain": "ডোমেইন",
+"Path": "পাথ",
+"Your app port": "আপনার অ্যাপের পোর্ট",
+" My app itself uses TLS (wss/https)": " আমার অ্যাপ নিজেই TLS ব্যবহার করে (wss/https)",
+"Save & activate": "সেভ করে চালু করুন",
+"No relays yet. Add your first one below.": "এখনো কোনো রিলে নেই। নিচে প্রথমটি যোগ করুন।",
+"Open Feature Switches": "ফিচার সুইচ খুলুন",
+"Copy path": "পাথ কপি",
+"Copy": "কপি",
+"Allowed, but no tools are installed on this server yet.": "অনুমতি আছে, কিন্তু এই সার্ভারে এখনো কোনো টুল ইনস্টল নেই।",
+"WebSocket Relay is switched off in your Feature Switches.": "WebSocket রিলে আপনার ফিচার সুইচে বন্ধ আছে।",
+"WebSocket Relay is not allowed for this account by the administrator.": "এডমিন এই একাউন্টে WebSocket রিলের অনুমতি দেননি।",
+"WebSocket Relay is switched off on this server by the administrator.": "এডমিন এই সার্ভারে WebSocket রিলে বন্ধ রেখেছেন।",
+"TLS client tools is switched off in your Feature Switches.": "TLS ক্লায়েন্ট টুল আপনার ফিচার সুইচে বন্ধ আছে।",
+"TLS client tools is not allowed for this account by the administrator.": "এডমিন এই একাউন্টে TLS ক্লায়েন্ট টুলের অনুমতি দেননি।",
+"TLS client tools is switched off on this server by the administrator.": "এডমিন এই সার্ভারে TLS ক্লায়েন্ট টুল বন্ধ রেখেছেন।",
+"Use it like curl, for example: $TLS_CLIENT_BIN -s https://api.example.com. Please respect the terms of the sites you call.": "curl-এর মতো ব্যবহার করুন, যেমন: $TLS_CLIENT_BIN -s https://api.example.com। যে সাইটে অনুরোধ পাঠান তার নিয়ম মেনে চলুন।",
+"Turned off for the whole server by your hosting provider": "হোস্টিং প্রোভাইডার পুরো সার্ভারে বন্ধ রেখেছেন"
+});
+window.UNISELV_BN_PATTERNS.push(...[["^For Laravel Reverb use path /app and port (\\S+), then set REVERB_HOST to your domain, REVERB_PORT=443 and REVERB_SCHEME=https\\.$", "Laravel Reverb-এর জন্য পাথ /app আর পোর্ট $1 দিন, তারপর REVERB_HOST-এ আপনার ডোমেইন, REVERB_PORT=443 আর REVERB_SCHEME=https দিন।"], ["^(\\d+) \\((reverb|octane|horizon metrics|node|python|free)\\)$", "$1 ($2)"]]);

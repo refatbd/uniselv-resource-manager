@@ -235,5 +235,23 @@ The **Platform & Laravel** tab centralizes multi-tenant governance across all mo
 5. **Laravel Stack & Supervisor Lifecycle:** Capability management covering Supervisor daemons, Queue Workers (`queue:work`), Laravel Horizon, Laravel Reverb (WebSockets), Laravel Scheduler, and OpenSwoole/RoadRunner with tenant-level process isolation inside `golden-<uid>.slice`.
 6. **Redis ACL Tenant Isolation, Port Registry & Dynamic Host Port Inventory (`3B`):** Multi-tenant namespace enforcement (`u_<username>` prefix locked to `<username>:*`) alongside a live **Dynamic Server & Plugin Port Inventory** powered by `ss -H -tulnp`. Section `3B` displays all live host listening ports (Webuzo Panel, web servers, databases, mail, SSH) alongside plugin-reserved allocations, provides instant search, category filters (`All`, `Plugin`, `Webuzo & VPS`, `Conflicts`), **Rescan Server Ports**, and automatically skips live-bound host ports during account/WARP port assignment.
 
+## 15. Customer Feature Switches, WebSocket Relay & TLS Client Tools (v1.7.0)
 
+### Customer Feature Switches
+A feature works for an account only when **you allow it** (per account, or by plan default) **and the customer switches it on** in their *Feature Switches* tab. The *Customer Feature Switches* card on *Apps & Tools* shows the whole matrix; clicking a cell allows or blocks that feature (with a confirmation). Server-side effects (Chrome ACLs, WARP firewall, relays, TLS ACLs) are applied immediately and re-checked every 5 minutes.
 
+### WebSocket Relay (Apache)
+- **Where:** *Apps & Tools → WebSocket Relay (Apache)*.
+- **Turn on / off for the server**, allow per account, and see every relay with **Test** and **Remove**.
+- **Check server** shows the Apache version, the proxy modules and an `apachectl configtest` result without reloading. **Re-apply all** rewrites every relay file from the database.
+- Each relay is a fixed `<Location>` block in `/var/webuzo-data/apache2/custom/domains/<domain>.conf` between `# BEGIN UNISELV WS RELAY` and `# END UNISELV WS RELAY`. Changes run `configtest` first and roll back on failure, then reload Apache gracefully (open connections are kept).
+- Customers can use only their own domains and their own 10-port block; at most 10 relays and 12 changes per hour per account. `RewriteMap` and free-form directives are never offered.
+
+### TLS Client Tools (curl-impersonate / Go utls)
+- **Where:** *Apps & Tools → TLS client tools*. Off for the server by default.
+- Install the binaries yourself (root-owned, not writable by others, in `/usr/local/bin`, `/usr/bin` or `/opt`), or add extra paths in the card. The plugin never downloads them.
+- Access follows the Chrome model: group `uniselv-tlsclient`, mode `0750` when on and `0700` when off, ACL per allowed account. Use **Sync permissions** after installing new binaries, and **Test** to check each one.
+- These tools copy a browser TLS fingerprint. On a shared IP, allow only trusted accounts.
+
+### PHP 8.5 + OpenSSL 3.5
+*Server Capabilities* shows the PHP 8.5 version, the OpenSSL version used by the web pool (UNISELV preload) and by the CLI. **READY** means the web side runs OpenSSL 3.5 or newer.

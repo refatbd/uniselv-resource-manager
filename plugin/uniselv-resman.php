@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: UNISELV Resource Manager
-Version: 1.6.3
+Version: 1.7.0
 Description: Enterprise Resource Management, Cgroups v2 Isolation, Real-Time Monitoring & Telemetry for Webuzo.
 Author: Refat Rahman
 Author URI: https://refat.ovh
@@ -445,7 +445,8 @@ function uniselv_resman_admin() {
             'save_laravel_service', 'control_laravel_service', 'truncate_app_log',
             'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
             'install_chrome_engine', 'uninstall_chrome_engine', 'set_chrome_global_toggle', 'sync_chrome_permissions', 'run_admin_chrome_test', 'save_user_chrome_permissions',
-            'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings', 'sync_warp_permissions', 'run_admin_warp_test', 'save_user_warp_permissions', 'test_warp_csf_and_connect'
+            'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings', 'sync_warp_permissions', 'run_admin_warp_test', 'save_user_warp_permissions', 'test_warp_csf_and_connect',
+            'set_wsrelay_global_toggle', 'check_wsrelay_server', 'apply_wsrelays', 'admin_wsrelay_route', 'set_tlsclient_global_toggle', 'save_tlsclient_paths', 'sync_tlsclient_permissions', 'run_admin_tlsclient_test'
         ];
         
         if (in_array($subact, $mutation_actions)) {
@@ -559,6 +560,16 @@ function uniselv_resman_admin() {
             'run_admin_warp_test' => 'run_admin_warp_test',
             'save_user_warp_permissions' => 'save_user_warp_permissions',
             'test_warp_csf_and_connect' => 'test_warp_csf_and_connect',
+            'get_wsrelay_status' => 'get_wsrelay_status',
+            'set_wsrelay_global_toggle' => 'set_wsrelay_global_toggle',
+            'check_wsrelay_server' => 'check_wsrelay_server',
+            'apply_wsrelays' => 'apply_wsrelays',
+            'admin_wsrelay_route' => 'admin_wsrelay_route',
+            'get_tlsclient_status' => 'get_tlsclient_status',
+            'set_tlsclient_global_toggle' => 'set_tlsclient_global_toggle',
+            'save_tlsclient_paths' => 'save_tlsclient_paths',
+            'sync_tlsclient_permissions' => 'sync_tlsclient_permissions',
+            'run_admin_tlsclient_test' => 'run_admin_tlsclient_test',
             'get_server_port_inventory' => 'get_server_port_inventory'
         ];
 
@@ -575,7 +586,8 @@ function uniselv_resman_admin() {
                 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy',
                 'kill_stuck_cli_processes', 'install_chrome_engine', 'uninstall_chrome_engine', 'run_admin_chrome_test',
                 'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings',
-                'sync_warp_permissions', 'save_user_warp_permissions', 'run_admin_warp_test', 'test_warp_csf_and_connect'
+                'sync_warp_permissions', 'save_user_warp_permissions', 'run_admin_warp_test', 'test_warp_csf_and_connect',
+                'set_wsrelay_global_toggle', 'check_wsrelay_server', 'apply_wsrelays', 'admin_wsrelay_route', 'set_tlsclient_global_toggle', 'save_tlsclient_paths', 'sync_tlsclient_permissions', 'run_admin_tlsclient_test'
             ];
             $is_long = in_array($subact, $long_ops, true);
             $is_pkg_op = in_array($subact, ['install_warp_engine', 'uninstall_warp_engine', 'install_chrome_engine', 'uninstall_chrome_engine'], true);
@@ -631,15 +643,15 @@ function uniselv_resman_admin_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.3' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.7.0' . '">';
     echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/ui.css?v=' . filemtime(__DIR__ . '/assets/ui.css') . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.3' . '"></script>';
-    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services'] as $uniselv_js) {
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.7.0' . '"></script>';
+    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras'] as $uniselv_js) {
         echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
     }
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/ui.js?v=' . filemtime(__DIR__ . '/assets/ui.js') . '"></script>';
@@ -2497,7 +2509,7 @@ function uniselv_resman_enduser() {
         if (in_array($subact, ['stop_process', 'mark_notification', 'save_laravel_service', 'control_laravel_service',
             'enduser_redis_action', 'truncate_app_log', 'sync_laravel_workers',
             'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
-            'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature'])) {
+            'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature', 'wsrelay', 'tlsclient'])) {
             uniselv_verify_csrf($current_user);
         }
 
@@ -2528,11 +2540,13 @@ function uniselv_resman_enduser() {
             'enduser_warp_test' => 'enduser_warp_test',
             'service_test' => 'enduser_service_test',
             'features' => 'get_enduser_features',
-            'save_feature' => 'save_enduser_feature'
+            'save_feature' => 'save_enduser_feature',
+            'wsrelay' => 'enduser_wsrelay',
+            'tlsclient' => 'enduser_tlsclient'
         ];
 
         if (isset($action_map[$subact])) {
-            $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature'];
+            $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature', 'wsrelay', 'tlsclient'];
             $is_long = in_array($subact, $long_ops, true);
             $ipc_timeout = $is_long ? 60 : 20;
             if ($is_long && function_exists('set_time_limit')) {
@@ -2580,7 +2594,7 @@ function uniselv_resman_enduser_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.6.3' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.7.0' . '">';
     echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/ui.css?v=' . filemtime(__DIR__ . '/assets/ui.css') . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
@@ -2588,8 +2602,8 @@ window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 window.UNISELV_PAGE = "enduser";
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.6.3' . '"></script>';
-    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services'] as $uniselv_js) {
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.7.0' . '"></script>';
+    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras'] as $uniselv_js) {
         echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
     }
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/ui.js?v=' . filemtime(__DIR__ . '/assets/ui.js') . '"></script>';

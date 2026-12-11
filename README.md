@@ -1,4 +1,6 @@
-Current runtime release: **1.6.3**. Cloudflare WARP Local SOCKS5 Proxy Governance (`127.0.0.1:40000`, `nftables` UID owner firewall, `warp-cli` lockdown, 5-minute drift self-healing, Consumer WARP+ licensing, CSF egress diagnostics + Webuzo CSF UI guidance & live tunnel check, and 9-Services Stack Suite), Dynamic Server & Plugin Port Inventory (`3B`, `ss -H -tulnp` live host + Webuzo socket conflict prevention), Dashboard Throttled Queue-Load Clarity (`Queue load from CPU-throttled accounts; cores not saturated` indicator & configurable thresholds), Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, OpenSwoole/RoadRunner, and Cloudflare WARP Proxy, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
+Current runtime release: **1.7.0**. WebSocket Relay (customer self-service Apache proxy routes for Laravel Reverb, Socket.IO and other WebSocket apps on their own domain and ports, configtest-gated graceful reload with rollback), TLS client tools governance (curl-impersonate / Go utls, group + ACL, off by default), PHP 8.5 + OpenSSL 3.5 readiness check, and Customer Feature Switches (admin allows, customer switches on) with full Bangla customer UI. See [changelog](CHANGELOG.md).
+
+> Previous release **1.6.3**, 2026-12-06. Cloudflare WARP Local SOCKS5 Proxy Governance (`127.0.0.1:40000`, `nftables` UID owner firewall, `warp-cli` lockdown, 5-minute drift self-healing, Consumer WARP+ licensing, CSF egress diagnostics + Webuzo CSF UI guidance & live tunnel check, and 9-Services Stack Suite), Dynamic Server & Plugin Port Inventory (`3B`, `ss -H -tulnp` live host + Webuzo socket conflict prevention), Dashboard Throttled Queue-Load Clarity (`Queue load from CPU-throttled accounts; cores not saturated` indicator & configurable thresholds), Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, OpenSwoole/RoadRunner, and Cloudflare WARP Proxy, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
 
 > Previous release **1.6.1**, 2026-12-03. Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & shrink), `golden.slice` Aggregate CPU Accounting & Loop-Skew Elimination.
 
@@ -125,6 +127,13 @@ UNISELV Resource Manager bridges native Webuzo Resource Limits (`/var/webuzo/cgr
 - **Multi-Tenant Redis ACL, Port Registry & Dynamic Host Port Inventory (`3B`):** Dedicated collision-free port blocks (`20000-59990`) and tenant ACL isolation backed by live kernel socket scanning (`ss -H -tulnp`) across Webuzo panel (`2003`, `2005`, `6606`, etc.), web servers, databases, mail, SSH, and plugin allocations—complete with live search, category filters, conflict alerts, **Rescan Server Ports**, and automatic avoidance of already-bound host ports.
 - **Zero-Terminal Application Services Matrix:** Manage Supervisor daemons, worker budgets, and scheduled tasks directly from the administrative UI without requiring shell access.
 
+### 5. WebSocket Relay, TLS Client Tools & Customer Feature Switches (v1.7.0)
+- **Customer Feature Switches:** Every optional feature (Chrome, WARP, Redis, Reverb, Horizon, WebSocket Relay, TLS client tools and more) works only when the administrator allows it **and** the customer switches it on. Admins see a full per-account matrix; customers get an in-panel notice when something new becomes available.
+- **WebSocket Relay (Apache):** Customers route a path on their own domain (e.g. `/app`, `/socket.io`) to one of their own ports, WebSockets included, without `.htaccess` or a terminal. Fixed `<Location>` + `ProxyPass ... upgrade=websocket` template (or `mod_proxy_wstunnel`), written to the Webuzo per-domain include, `apachectl configtest` before a graceful reload, full rollback on failure, 5-minute self-healing, rate limits, and a 3-step live test (port, Apache route, real handshake). No `RewriteMap` or free-form directives.
+- **TLS Client Tools (curl-impersonate / Go utls):** Governs binaries already installed on the server with the Chrome model (`uniselv-tlsclient` group, `0750`/`0700`, per-account ACL), health checks, live tests and `TLS_CLIENT_BIN` in **Copy Complete .env**. Off by default; nothing is downloaded.
+- **PHP 8.5 + OpenSSL 3.5 Readiness:** Server Capabilities shows the PHP 8.5 version and the OpenSSL versions used by the web pool (preload) and the CLI.
+- **Bangla Customer UI:** Full Bangla translation layer and plainer wording on the customer **Resource Usage** page.
+
 ---
 
 ## Directory Structure
@@ -137,9 +146,11 @@ uniselv-resource-manager/
 │   ├── ipc_server.py               # UNIX socket server & authorization logic
 │   ├── schema.py                   # SQLite database schema & retention engine
 │   ├── platform_manager.py         # Managed Laravel, Redis ACL & Chrome lifecycle manager
+│   ├── feature_prefs.py            # Customer Feature Switches (admin grant AND customer choice)
+│   ├── extra_features.py           # WebSocket Relay, TLS client tools, PHP 8.5 readiness
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.6.3`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.7.0`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -153,10 +164,13 @@ uniselv-resource-manager/
 │   │   └── enduser_help.php        # Searchable Enduser 9-Services Guide & About view
 │   ├── assets/
 │   │   ├── style.css               # Accessible styling (contrast & explicit labels)
-│   │   └── app.js                  # Frontend controllers & SVG chart renderers
+│   │   ├── app.js                  # Core frontend controller & SVG chart renderers
+│   │   ├── app-*.js                # Feature modules (features, usage, admin, openswoole, platform, services, extras)
+│   │   ├── ui.css / ux.js          # Premium UI layer, simple view, hints
+│   │   └── i18n-bn.js              # Bangla translation layer
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.6.3.zip        # Release archive for v1.6.3
+├── uniselv-resman-1.7.0.zip        # Release archive for v1.7.0
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design
@@ -196,7 +210,7 @@ Execute the automated Python unit test suite, PHP/JS syntax checks, and ZIP buil
 ```bash
 python3 -m unittest discover -p "test_*.py" -v
 php -l plugin/uniselv-resman.php && php package_plugin.php
-node --check plugin/assets/app.js
+for f in plugin/assets/app*.js; do node --check "$f"; done
 ```
 
 ---

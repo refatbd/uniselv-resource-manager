@@ -104,6 +104,11 @@ class AgentDaemon:
         except Exception as e:
             _log('Agent Feature Switches Init Error', e)
         try:
+            import extra_features
+            extra_features.ensure_schema(self.db_path)
+        except Exception as e:
+            _log('Agent Extra Features Schema Error', e)
+        try:
             users = self.collector.get_webuzo_users()
         except Exception as e:
             _log('Agent Startup Users Error', e)
@@ -259,6 +264,15 @@ class AgentDaemon:
                             print(f"[Agent WARP Self-Heal] {json.dumps(warp_heal)}", file=sys.stderr)
                     except Exception as e:
                         print(f"[Agent WARP Check Error] {e}", file=sys.stderr)
+                    try:
+                        import extra_features
+                        relay = extra_features.reconcile_ws_relays(self.collector, self.db_path, 'system')
+                        if relay.get('changed') or relay.get('error'):
+                            print(f"[Agent WS Relay] {json.dumps({k: relay.get(k) for k in ('changed', 'domains', 'error', 'errors')})}", file=sys.stderr)
+                        if extra_features.discover_tls_binaries(self.db_path):
+                            extra_features.sync_tls_permissions(self.collector, self.db_path)
+                    except Exception as e:
+                        print(f"[Agent WS Relay / TLS Error] {e}", file=sys.stderr)
                     try:
                         sent = self.handler.refresh_feature_notices()
                         if sent:

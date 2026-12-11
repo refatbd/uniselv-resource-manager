@@ -23,6 +23,7 @@ import runtime_governance as governance
 import openswoole_manager
 import platform_manager
 import feature_prefs
+import extra_features
 import tuning
 try:
     import fcntl
@@ -498,7 +499,22 @@ class IpcRequestHandler:
             notes['platform_chrome'] = off
         if ps.get('platform_warp_enabled', '1') == '0':
             notes['platform_warp'] = off
+        if ps.get('platform_wsrelay_enabled', '1') == '0':
+            notes['platform_wsrelay'] = off
+        if ps.get('platform_tlsclient_enabled', '0') == '0':
+            notes['platform_tlsclient'] = off
         return notes
+
+    def apply_feature_side_effects(self, feature: str, actor: str = 'system') -> Dict[str, Any]:
+        """OS/Apache work after a grant or a customer switch changes for these two features."""
+        try:
+            if feature == 'platform_wsrelay':
+                return extra_features.reconcile_ws_relays(self.collector, self.db_path, actor)
+            if feature == 'platform_tlsclient':
+                return extra_features.sync_tls_permissions(self.collector, self.db_path)
+        except Exception as exc:
+            return {'success': False, 'error': str(exc)}
+        return {}
 
     def action_get_enduser_features(self, username: str) -> Dict[str, Any]:
         grants = self.feature_grants(username)
@@ -538,6 +554,8 @@ class IpcRequestHandler:
                         platform_manager.kill_user_chrome_processes(username, self.collector, self.db_path)
                 elif feature == 'platform_warp':
                     applied['warp'] = platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
+                elif feature in ('platform_wsrelay', 'platform_tlsclient'):
+                    applied[feature] = self.apply_feature_side_effects(feature, username)
                 applied['enforcement'] = platform_manager.enforce_platform_permissions(self.collector, self.db_path, target_user=username)
             except Exception as exc:
                 applied['error'] = str(exc)
@@ -581,7 +599,7 @@ class IpcRequestHandler:
         action = str((req or {}).get('action') or '') if isinstance(req, dict) else ''
         auth = (req or {}).get('auth') if isinstance(req, dict) else None
         if isinstance(auth, dict) and auth.get('is_admin') and ('permission' in action or action in {
-                'set_warp_global_toggle', 'set_chrome_global_toggle', 'save_platform_settings', 'import_settings_bundle'}):
+                'set_warp_global_toggle', 'set_chrome_global_toggle', 'set_wsrelay_global_toggle', 'set_tlsclient_global_toggle', 'save_platform_settings', 'import_settings_bundle'}):
             try:
                 self.refresh_feature_notices()
             except Exception as e:
@@ -623,7 +641,7 @@ class IpcRequestHandler:
                     'control_laravel_service', 'sync_laravel_workers', 'enduser_redis_action', 'scan_app_logs', 'truncate_app_log',
                     'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
                     'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'enduser_service_test',
-                    'get_enduser_features', 'save_enduser_feature'}
+                    'get_enduser_features', 'save_enduser_feature', 'enduser_wsrelay', 'enduser_tlsclient'}
                 reseller_admin = {'get_admin_accounts', 'get_admin_account_detail', 'set_temporary_override', 'cancel_temporary_override', 'get_audit_log', 'get_admin_audit_limits', 'audit_limits'}
                 if action not in reseller_common | reseller_admin:
                     return {'error': 'Forbidden: Server-wide action requires root', 'status_code': 403}
@@ -695,6 +713,20 @@ class IpcRequestHandler:
                 return platform_manager.run_user_chrome_test(target_user, self.db_path, is_admin=False)
             elif action == 'enduser_chrome_kill':
                 return platform_manager.kill_user_chrome_processes(target_user, self.collector, self.db_path)
+            elif action == 'enduser_wsrelay':
+                op = str(params.get('op') or 'list')
+                if op == 'list':
+                    return extra_features.get_user_wsrelay(self.collector, self.db_path, target_user)
+                if op == 'test':
+                    return extra_features.test_user_wsrelay(self.collector, self.db_path, target_user, int(params.get('id') or 0))
+                if op in ('save', 'delete'):
+                    return extra_features.save_user_wsrelay(self.collector, self.db_path, user, target_user, params,
+                                                            is_admin=(is_admin and not restricted_reseller))
+                return {'error': 'Unknown relay operation', 'status_code': 400}
+            elif action == 'enduser_tlsclient':
+                if str(params.get('op') or 'info') == 'test':
+                    return extra_features.test_tlsclient(self.collector, self.db_path, target_user, str(params.get('path') or ''))
+                return extra_features.get_user_tlsclient(self.collector, self.db_path, target_user)
             elif action == 'enduser_warp_test':
                 return platform_manager.run_user_warp_test(target_user, self.db_path, is_admin=False)
             elif action == 'enduser_service_test':
@@ -861,6 +893,32 @@ class IpcRequestHandler:
                 return self.action_platform_supervisor_action(user, params)
             elif action == 'save_user_platform_permissions':
                 return self.action_save_user_platform_permissions(user, params)
+            elif action == 'get_wsrelay_status':
+                return extra_features.get_admin_wsrelay(self.collector, self.db_path)
+            elif action == 'set_wsrelay_global_toggle':
+                return extra_features.set_wsrelay_global(self.collector, self.db_path, user, str(params.get('enabled', '1')).lower() in ('1', 'true', 'on'))
+            elif action == 'check_wsrelay_server':
+                return extra_features.admin_wsrelay_check(self.collector, self.db_path)
+            elif action == 'apply_wsrelays':
+                return extra_features.reconcile_ws_relays(self.collector, self.db_path, user)
+            elif action == 'admin_wsrelay_route':
+                tgt = str(params.get('username') or '').strip()
+                op = str(params.get('op') or 'test')
+                if op == 'test':
+                    return extra_features.test_user_wsrelay(self.collector, self.db_path, tgt, int(params.get('id') or 0), is_admin=True)
+                if op == 'delete':
+                    return extra_features.save_user_wsrelay(self.collector, self.db_path, user, tgt, params, is_admin=True)
+                return {'error': 'Unknown relay operation', 'status_code': 400}
+            elif action == 'get_tlsclient_status':
+                return extra_features.get_admin_tlsclient(self.collector, self.db_path)
+            elif action == 'set_tlsclient_global_toggle':
+                return extra_features.set_tlsclient_global(self.collector, self.db_path, user, str(params.get('enabled', '1')).lower() in ('1', 'true', 'on'))
+            elif action == 'save_tlsclient_paths':
+                return extra_features.save_tlsclient_paths(self.collector, self.db_path, user, params.get('paths', ''))
+            elif action == 'sync_tlsclient_permissions':
+                return extra_features.sync_tls_permissions(self.collector, self.db_path)
+            elif action == 'run_admin_tlsclient_test':
+                return extra_features.test_tlsclient(self.collector, self.db_path, 'root', str(params.get('path') or ''), is_admin=True)
             elif action == 'get_chrome_status':
                 return platform_manager.get_chrome_engine_status(self.collector, self.db_path)
             elif action == 'install_chrome_engine':
@@ -2452,6 +2510,7 @@ class IpcRequestHandler:
                 platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
             if permission == 'platform_chrome':
                 platform_manager.sync_chrome_os_permissions(self.collector, self.db_path)
+            self.apply_feature_side_effects(permission, 'admin')
         return {
             'status': 'success',
             'username': username,
@@ -2495,6 +2554,7 @@ class IpcRequestHandler:
                 platform_manager.sync_warp_os_permissions(self.collector, self.db_path)
             if permission == 'platform_chrome':
                 platform_manager.sync_chrome_os_permissions(self.collector, self.db_path)
+            self.apply_feature_side_effects(permission, 'admin')
         return {
             'status': 'success',
             'role': role,

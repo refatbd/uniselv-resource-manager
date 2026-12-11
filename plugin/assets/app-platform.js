@@ -486,14 +486,15 @@ Object.assign(UniselvResMan, {
                 { key: 'horizon', info: stack.horizon || {}, installed: stack.horizon ? Boolean(stack.horizon.installed) : Boolean(pre.binaries?.['redis-cli']), active: lrvEnabled && allowedList.includes('horizon'), summary: stack.horizon?.summary || 'Redis + PHP pcntl/posix/redis', installTarget: stack.horizon?.install_target || '' },
                 { key: 'reverb', info: stack.reverb || {}, installed: stack.reverb ? Boolean(stack.reverb.installed) : true, active: lrvEnabled && allowedList.includes('reverb'), summary: stack.reverb?.summary || 'Dedicated WS port pool (20000-59990) + PHP sockets/pcntl', installTarget: stack.reverb?.install_target || '' },
                 { key: 'scheduler', info: stack.scheduler || {}, installed: stack.scheduler ? Boolean(stack.scheduler.installed) : true, active: lrvEnabled && allowedList.includes('scheduler'), summary: stack.scheduler?.summary || 'Cron daemon + PHP CLI', installTarget: stack.scheduler?.install_target || '' },
+                ...(stack.php85 ? [{ key: 'php85', info: stack.php85, installed: Boolean(stack.php85.installed), active: Boolean(stack.php85.runtime_active), summary: stack.php85.summary || '', installTarget: '' }] : []),
             ];
             capRows.forEach(row => {
                 const tr = capTb.insertRow();
-                const labels = { supervisor: 'Supervisor Daemon', queue: 'Laravel Queue Workers', horizon: 'Laravel Horizon', reverb: 'Laravel Reverb / WebSocket', scheduler: 'Laravel Scheduler' };
+                const labels = { php85: 'PHP 8.5 + OpenSSL 3.5', supervisor: 'Supervisor Daemon', queue: 'Laravel Queue Workers', horizon: 'Laravel Horizon', reverb: 'Laravel Reverb / WebSocket', scheduler: 'Laravel Scheduler' };
                 const instBadge = mk('span', { class: `uniselv-badge ${row.installed ? 'badge-normal' : 'badge-warning'}`, style: 'margin-right:6px;' }, row.installed ? 'Installed / Ready' : 'Missing Package');
                 const instCell = mk('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' });
                 instCell.append(instBadge, mk('span', { style: 'font-size:0.78rem;color: var(--uniselv-text-muted);' }, row.summary));
-                const stBadge = mk('span', { class: `uniselv-badge ${row.active ? 'badge-normal' : 'badge-critical'}` }, row.active ? 'ACTIVE' : 'DEACTIVATED');
+                const stBadge = mk('span', { class: `uniselv-badge ${row.active ? 'badge-normal' : 'badge-critical'}` }, row.key === 'php85' ? (row.active ? 'READY' : (row.installed ? 'OPENSSL < 3.5' : 'NOT INSTALLED')) : (row.active ? 'ACTIVE' : 'DEACTIVATED'));
                 const actTd = mk('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' });
                 if (row.key === 'supervisor') {
                     if (!sup.installed) {
@@ -509,6 +510,10 @@ Object.assign(UniselvResMan, {
                         sbTest.onclick = () => this.runSupervisorAction('test');
                         actTd.append(sbToggle, sbRest, sbTest);
                     }
+                } else if (row.key === 'php85') {
+                    const chk = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button', title: 'Run the PHP 8.5 / OpenSSL check again' }, 'Check again');
+                    chk.onclick = () => this.loadPlatformAdmin();
+                    actTd.append(chk);
                 } else {
                     if (row.installTarget) {
                         const ib = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button' }, `Install ${row.installTarget.toUpperCase()}`);

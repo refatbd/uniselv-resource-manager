@@ -133,6 +133,48 @@ $uniselvReadOptionalDoc = static function(string $relPath): string {
             </div>
         </div>
 
+        <div class="uniselv-help-card" data-cat="platform" id="help-topic-wsrelay" style="border-top: 3px solid #0ea5e9;">
+            <span class="uniselv-help-badge badge-cat-features">WebSocket Relay</span>
+            <h4 class="uniselv-help-card-title">WebSocket Relay: Apache proxy routes without a terminal</h4>
+            <div class="uniselv-help-card-desc">
+                <strong>Menu:</strong> <em>Apps &amp; Tools &rarr; WebSocket Relay (Apache)</em> (Admin) and <em>App Services &amp; Tools / Dashboard &rarr; WebSocket Relay</em> (Customer).<br>
+                <strong>Why:</strong> <code>.htaccess</code> cannot use <code>RewriteMap</code>, <code>SSLProxyEngine</code> or proxy WebSockets, so apps such as Laravel Reverb, Socket.IO or a Node/Python WebSocket server need a VirtualHost change. The relay makes that change safely.
+                <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
+                    <li><strong>Who can use it:</strong> turn it on for the server, allow it per account (table in the card, or <em>Customer Feature Switches</em>), and the customer switches it on in their Feature Switches.</li>
+                    <li><strong>What a customer can choose:</strong> one of <em>their own</em> domains (checked against Webuzo), a path such as <code>/app</code> (letters, numbers, <code>. _ ~ -</code>; not <code>/</code>), one of <em>their own 10 ports</em>, and whether their app speaks TLS. No free-form Apache directives; at most 10 relays and 12 changes per hour per account.</li>
+                    <li><strong>What is written:</strong> a marked block in <code>/var/webuzo-data/apache2/custom/domains/&lt;domain&gt;.conf</code> (Webuzo includes it in the :80 and :443 VirtualHost). Each route is a <code>&lt;Location&gt;</code> with <code>ProxyPass ... upgrade=websocket</code> (Apache 2.4.47+ through <code>mod_proxy_http</code>) or <code>ws://</code> through <code>mod_proxy_wstunnel</code> when only that is available. <code>SSLProxyEngine On</code> is added only for routes whose app uses TLS.</li>
+                    <li><strong>Safety:</strong> all changed files are written, then <code>apachectl configtest</code>; if it fails every file is restored and Apache is not touched. Only after a passing test does a <code>graceful</code> reload run (open connections are kept); if that fails the old files come back.</li>
+                    <li><strong>Self-heal:</strong> every 5 minutes, and whenever a permission or switch changes, the agent makes the files match the database. Revoking access or turning the feature off removes the routes from Apache.</li>
+                    <li><strong>Buttons:</strong> <em>Check server</em> shows the Apache version, the modules and a configtest (no reload). <em>Re-apply all</em> rewrites the files from the database. <em>Test</em> on a relay checks the app port, the Apache config and a real WebSocket handshake.</li>
+                    <li><strong>Why no RewriteMap:</strong> the relay writes each route directly, so no map file is needed. A customer-supplied <code>RewriteMap prg:</code> would run a program as the Apache user and is never offered.</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="uniselv-help-card" data-cat="platform" id="help-topic-tlsclient" style="border-top: 3px solid #a855f7;">
+            <span class="uniselv-help-badge badge-cat-features">TLS client tools</span>
+            <h4 class="uniselv-help-card-title">TLS client tools: curl-impersonate and Go utls governance</h4>
+            <div class="uniselv-help-card-desc">
+                <strong>Menu:</strong> <em>Apps &amp; Tools &rarr; TLS client tools</em> (Admin) and <em>App Services &amp; Tools &rarr; TLS client tools</em> (Customer).<br>
+                <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
+                    <li><strong>Discovery:</strong> binaries already on the server named like <code>curl_chrome131</code>, <code>curl-impersonate-chrome</code> or <code>utls*</code> in <code>/usr/local/bin</code>, <code>/usr/bin</code> or <code>/opt</code>, plus extra paths you add. A file is used only if it is root-owned and not writable by group or others. The plugin never downloads or installs these tools.</li>
+                    <li><strong>Permissions:</strong> like Chrome: group <code>uniselv-tlsclient</code>, mode <code>0750</code> when on (<code>0700</code> when off) and a per-account ACL for allowed accounts that switched it on. Off by default.</li>
+                    <li><strong>Health:</strong> each tool is run with <code>--version</code>; <em>Test</em> fetches <code>https://www.cloudflare.com/cdn-cgi/trace</code> and shows the TLS version.</li>
+                    <li><strong>Customer:</strong> sees the path, a <em>Test</em> button and <code>TLS_CLIENT_BIN=...</code>, which is also added to <em>Copy Complete .env</em>.</li>
+                    <li><strong>Responsibility:</strong> these tools copy a browser's TLS fingerprint. On a shared IP, misuse can get the server blocked for everyone, so allow only accounts you trust.</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="uniselv-help-card" data-cat="platform" id="help-topic-php85">
+            <span class="uniselv-help-badge badge-cat-features">PHP 8.5</span>
+            <h4 class="uniselv-help-card-title">PHP 8.5 and OpenSSL 3.5 readiness</h4>
+            <div class="uniselv-help-card-desc">
+                <strong>Menu:</strong> <em>Apps &amp; Tools &rarr; Server Capabilities &rarr; PHP 8.5 + OpenSSL 3.5</em>.<br>
+                The check runs <code>/usr/local/apps/php85/bin/php</code> twice: with the UNISELV OpenSSL preload used by the PHP 8.5 web pool, and as plain CLI. <strong>READY</strong> means the web side uses OpenSSL 3.5 or newer. CLI jobs (cron, queue workers) use the system OpenSSL unless they load the preload themselves; the summary says which version each side uses. <em>Check again</em> repeats the test.
+            </div>
+        </div>
+
         <div class="uniselv-help-card" data-cat="features" id="help-topic-runtime">
             <span class="uniselv-help-badge badge-cat-features">Runtime Governance</span>
             <h4 class="uniselv-help-card-title">PHP Lifecycle, Configuration Drift &amp; Recovery</h4>

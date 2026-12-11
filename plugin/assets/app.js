@@ -134,7 +134,7 @@ const UniselvModal = {
         return new Promise(resolve => {
             this.confirm({
                 title: opts.title || 'Notice',
-                message: this._esc(message),
+                message: opts.html ? String(message ?? '') : this._esc(message),
                 icon: opts.icon || 'info',
                 confirmText: opts.okText || 'OK',
                 cancelText: '',
@@ -650,6 +650,7 @@ const UniselvResMan = {
                 this.loadOpenSwooleGovernance();
             } else if (resolved === 'platform') {
                 this.loadPlatformAdmin();
+                if (this.loadAdminExtras) this.loadAdminExtras();
             } else if (resolved === 'health') {
                 this.loadPhpLifecycle();
                 this.loadRuntimeGovernance();
@@ -683,6 +684,7 @@ const UniselvResMan = {
             if (resolved === 'dashboard') {
                 this.refreshLiveTelemetry(true);
                 this.loadEnduserStackSuite();
+                if (this.loadEnduserExtras) this.loadEnduserExtras();
             } else if (resolved === 'processes') {
                 const tf = document.getElementById('uniselv-usage-timeframe')?.value || 'today';
                 this.loadCurrentUsage(tf);
@@ -694,6 +696,7 @@ const UniselvResMan = {
                 this.loadEnduserNotifications();
             } else if (resolved === 'services') {
                 this.loadEnduserServices();
+                if (this.loadEnduserExtras) this.loadEnduserExtras();
             } else if (resolved === 'features') {
                 this.loadEnduserFeatures();
             } else if (resolved === 'history') {

@@ -80,6 +80,8 @@ PLATFORM_PERMISSION_KEYS = (
     'platform_supervisor',
     'platform_chrome',
     'platform_warp',
+    'platform_wsrelay',
+    'platform_tlsclient',
 )
 PLATFORM_PERMISSION_DEFAULTS = {
     'platform_laravel_queue': True,
@@ -89,6 +91,8 @@ PLATFORM_PERMISSION_DEFAULTS = {
     'platform_supervisor': False,
     'platform_chrome': False,
     'platform_warp': False,
+    'platform_wsrelay': False,
+    'platform_tlsclient': False,
 }
 HEAVY_BINARY_NAMES = {
     'chrome', 'chromium', 'chromium-browser', 'headless_shell', 'chrome-headless-shell',
@@ -116,6 +120,9 @@ DEFAULT_PLATFORM_SETTINGS = {
     'platform_warp_enabled': '1',
     'platform_warp_proxy_port': '40000',
     'platform_warp_license_configured': '0',
+    'platform_wsrelay_enabled': '1',
+    'platform_tlsclient_enabled': '0',
+    'platform_tlsclient_paths': '',
     'platform_log_threshold_mib': '250',
     'platform_log_auto_truncate': '0',
     'platform_redis_lock_default': '0',
@@ -508,7 +515,17 @@ def get_laravel_stack_readiness(db_path: str) -> Dict[str, Any]:
             'missing': [] if has_cron_bin else ['cron'],
             'summary': f"Cron: {'active' if cron_active else ('installed' if has_cron_bin else 'missing')} · PHP CLI: {php_bin or 'missing'}",
         },
+        'php85': _php85_readiness(),
     }
+
+
+def _php85_readiness() -> Dict[str, Any]:
+    try:
+        import extra_features
+        return extra_features.php85_openssl_readiness()
+    except Exception as exc:
+        return {'key': 'php85', 'label': 'PHP 8.5 + OpenSSL 3.5', 'installed': False, 'runtime_active': False,
+                'global_enabled': True, 'install_target': '', 'missing': [], 'summary': f'Check failed: {exc}'}
 
 
 def _install_composer_verified() -> Tuple[bool, str]:

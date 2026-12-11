@@ -690,7 +690,7 @@ class PlatformManagerTestCase(unittest.TestCase):
              mock.patch.object(pm, '_find_redis_cli', return_value='/usr/bin/redis-cli'), \
              mock.patch.object(pm.shutil, 'which', side_effect=lambda cmd: '/usr/sbin/cron' if cmd == 'cron' else None):
             r_all = pm.get_laravel_stack_readiness(self.db_path)
-            self.assertEqual(set(r_all.keys()), {'supervisor', 'queue', 'horizon', 'reverb', 'scheduler'})
+            self.assertEqual(set(r_all.keys()), {'supervisor', 'queue', 'horizon', 'reverb', 'scheduler', 'php85'})
             self.assertTrue(r_all['horizon']['installed'])
             self.assertTrue(r_all['scheduler']['global_enabled'])
 

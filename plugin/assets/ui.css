@@ -636,3 +636,39 @@
 @keyframes uixPulseFade { from { opacity: 1; } to { opacity: 0.35; } }
 
 .uniselv-brand-eyebrow { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--uniselv-primary); margin-bottom: 2px; }
+
+/* ---------------- WebSocket Relay / TLS client tools cards ---------------- */
+.uniselv-x-card { border-top: 3px solid var(--x-accent, var(--uniselv-primary)); animation: uixRise 0.45s var(--uix-spring, ease) both; }
+.uniselv-x-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.uniselv-x-title { margin: 0 0 4px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.uniselv-x-title::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--x-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--x-accent) 22%, transparent); }
+.uniselv-x-sub { margin: 0; font-size: 0.84rem; color: var(--uniselv-text-muted); max-width: 760px; line-height: 1.5; }
+.uniselv-x-tools, .uniselv-x-actions, .uniselv-x-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.uniselv-x-chips { margin: 4px 0 10px; }
+.uniselv-x-h6 { margin: 16px 0 8px; font-size: 0.86rem; font-weight: 700; color: var(--uniselv-text-main); }
+.uniselv-x-note { margin: 8px 0; padding: 10px 12px; border-radius: 10px; font-size: 0.82rem; line-height: 1.5;
+    background: color-mix(in srgb, var(--uniselv-warning) 10%, transparent); border: 1px solid color-mix(in srgb, var(--uniselv-warning) 35%, transparent); }
+.uniselv-x-note.bad { background: color-mix(in srgb, var(--uniselv-danger, #dc2626) 9%, transparent); border-color: color-mix(in srgb, var(--uniselv-danger, #dc2626) 35%, transparent); }
+.uniselv-x-empty { margin: 6px 0; font-size: 0.84rem; color: var(--uniselv-text-muted); }
+.uniselv-x-hint { margin: 10px 0 0; font-size: 0.78rem; color: var(--uniselv-text-muted); }
+.uniselv-x-table { box-shadow: none !important; margin-bottom: 0 !important; overflow-x: auto; }
+.uniselv-x-table .uniselv-table { font-size: 0.82rem; }
+.uniselv-x-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 0 18px; margin-top: 18px; }
+.uniselv-x-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.uniselv-x-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--uniselv-border);
+    border-radius: 12px; background: var(--uniselv-bg-subtle); transition: border-color 0.2s ease, transform 0.25s var(--uix-spring, ease); }
+.uniselv-x-row:hover { border-color: color-mix(in srgb, var(--x-accent) 50%, var(--uniselv-border)); transform: translateY(-1px); }
+.uniselv-x-row-main { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.uniselv-x-row-main small { color: var(--uniselv-text-muted); font-size: 0.76rem; }
+.uniselv-x-form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; border: 1px dashed var(--uniselv-border); border-radius: 12px; }
+.uniselv-x-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; font-weight: 600; color: var(--uniselv-text-muted); }
+.uniselv-x-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
+.uniselv-x-form label.uniselv-x-check { flex-direction: row; align-items: center; gap: 6px; font-weight: 500; }
+.uniselv-x-env { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--uniselv-bg-subtle); overflow-wrap: anywhere; }
+.uniselv-x-env code { flex: 1; }
+.uniselv-x-pre { text-align: left; white-space: pre-wrap; font-size: 0.74rem; background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 8px; max-height: 260px; overflow: auto; }
+.uniselv-x-step { display: flex; gap: 10px; text-align: left; padding: 8px 0; border-bottom: 1px solid var(--uniselv-border); }
+.uniselv-x-step > span { width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; background: var(--uniselv-success); }
+.uniselv-x-step.bad > span { background: var(--uniselv-danger, #dc2626); }
+.uniselv-x-step small { display: block; color: var(--uniselv-text-muted); margin-top: 2px; }
+@keyframes uixRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

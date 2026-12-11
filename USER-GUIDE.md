@@ -147,3 +147,19 @@ The **App Services & Tools** tab gives endusers an interactive control and testi
 4. **Copy-Ready Configuration & Developer Guides:** The **Help & About** tab contains 100% technical English documentation with copy-paste `.env` settings, Supervisor daemon definitions, WARP integration examples, and step-by-step guidance.
 5. **Zero-Terminal Framework Integration:** Configure and connect your Laravel or PHP applications directly using the provided environment variables, socket paths, proxy endpoints, and supervisor configurations without requiring SSH access or manual terminal commands.
 
+## 9. Feature Switches, WebSocket Relay & TLS Client Tools (v1.7.0)
+
+### Feature Switches
+Optional features work only when your hosting provider allows them **and** you switch them on in the *Feature Switches* tab. You get a notice when a new feature becomes available. Turning a feature off stops anything of yours that uses it.
+
+### WebSocket Relay
+Use it when your app runs its own WebSocket server on one of your ports (Laravel Reverb, Socket.IO, Node or Python) and visitors should reach it at `wss://your-domain/path`.
+1. Switch on **WebSocket Relay** in *Feature Switches*.
+2. Start your WebSocket server on one of your ports.
+3. In *App Services & Tools → WebSocket Relay*, pick the domain, the path (Reverb: `/app`) and the port, then **Save & activate**.
+4. Click **Test**: it checks your port, the relay and a real WebSocket handshake.
+
+For Laravel Reverb set `REVERB_HOST=your-domain.com`, `REVERB_PORT=443` and `REVERB_SCHEME=https`. Live relay addresses are included in **Copy Complete .env**.
+
+### TLS Client Tools
+If your provider installed curl-impersonate or utls and allowed it, switch it on in *Feature Switches*, then copy the path or use `TLS_CLIENT_BIN` from **Copy Complete .env**. **Test** shows the TLS version a public test page sees. Please respect the terms of the sites you call; the server IP is shared.

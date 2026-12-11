@@ -521,6 +521,7 @@ Object.assign(UniselvResMan, {
         if (warpEnv) {
             sections.push(``, `# --- 6. CLOUDFLARE WARP PROXY (SOCKS5) ---`, warpEnv);
         }
+        if (this.extrasEnvLines) sections.push(...this.extrasEnvLines());
         const masterEnv = sections.join('\n');
 
         this.copyToClipboard(masterEnv, btnEl, 'Copied Complete .env! ✓');

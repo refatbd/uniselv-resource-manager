@@ -4,7 +4,7 @@
  * Role-specific, searchable, responsive documentation tailored for Webuzo hosting customers.
  */
 $uniselvEuInfo = @json_decode(@file_get_contents(__DIR__ . '/../info.json'), true) ?: [];
-$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.6.3'), ENT_QUOTES, 'UTF-8');
+$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.7.0'), ENT_QUOTES, 'UTF-8');
 $uniselvEuPhp = [];
 foreach ((array)@glob('/usr/local/apps/php*/bin/php') as $_euPhpBin) {
     if (preg_match('#/apps/(php\d{2,3})/bin/php$#', (string)$_euPhpBin, $_euM) && @is_executable($_euPhpBin)) {
@@ -422,6 +422,39 @@ const browser = await puppeteer.launch({
 
 
         <!-- 1. QUICK START -->
+        <div class="uniselv-help-card" data-cat="stack-suite laravel features" id="help-topic-guide-wsrelay" style="border-top: 3px solid #0ea5e9;">
+            <span class="uniselv-help-badge badge-cat-features">WebSocket Relay</span>
+            <h4 class="uniselv-help-card-title">WebSocket Relay: put your WebSocket app on your domain</h4>
+            <div class="uniselv-help-card-desc">
+                Use this when your app runs its own server on one of your ports (Laravel Reverb, Socket.IO, a Node or Python WebSocket server) and visitors should reach it at <code>wss://your-domain/path</code>.
+                <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
+                    <li>Switch on <strong>WebSocket Relay</strong> in <em>Feature Switches</em> (your hosting provider must allow it first).</li>
+                    <li>Start your WebSocket server on one of your ports (shown in the port list; Reverb has its own port).</li>
+                    <li>In <em>App Services &amp; Tools &rarr; WebSocket Relay</em> pick your domain, a path (for Reverb: <code>/app</code>) and the port, then <strong>Save &amp; activate</strong>. It goes live within seconds.</li>
+                    <li>Click <strong>Test</strong>. It checks that your app answers on the port, that the relay is active, and does a real WebSocket handshake through the web server.</li>
+                </ol>
+                <strong>Laravel Reverb .env:</strong> <code>REVERB_HOST=your-domain.com</code>, <code>REVERB_PORT=443</code>, <code>REVERB_SCHEME=https</code> (the server side keeps <code>REVERB_SERVER_PORT</code> = your Reverb port).<br>
+                <strong>Socket.IO:</strong> path <code>/socket.io</code> and your Node port.<br>
+                <strong>Test results:</strong> <em>101</em> = works. <em>503/502</em> = your app is not running. <em>400/426</em> = your app answered, the relay itself works.<br>
+                <strong>Limits:</strong> up to 10 relays and 12 changes per hour. Pause keeps a relay saved but takes it out of the web server.
+            </div>
+        </div>
+
+        <div class="uniselv-help-card" data-cat="stack-suite features" id="help-topic-guide-tlsclient" style="border-top: 3px solid #a855f7;">
+            <span class="uniselv-help-badge badge-cat-features">TLS client tools</span>
+            <h4 class="uniselv-help-card-title">TLS client tools (curl-impersonate, utls)</h4>
+            <div class="uniselv-help-card-desc">
+                Some APIs only accept clients with a browser-like TLS handshake. If your hosting provider installed such a tool and allowed it for you:
+                <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
+                    <li>Switch on <strong>TLS client tools</strong> in <em>Feature Switches</em>.</li>
+                    <li>In <em>App Services &amp; Tools</em> copy the path, or use <code>TLS_CLIENT_BIN</code> from <strong>Copy Complete .env</strong>.</li>
+                    <li>Call it like curl, for example from PHP: <code>exec(env('TLS_CLIENT_BIN').' -s '.escapeshellarg($url), $out);</code></li>
+                    <li><strong>Test</strong> shows the TLS version a public test page sees.</li>
+                </ol>
+                Please respect the terms of the sites you call. The server IP is shared with other customers, and abuse can get it blocked.
+            </div>
+        </div>
+
         <div class="uniselv-help-card" data-cat="quickstart" id="help-topic-quickstart">
             <span class="uniselv-help-badge badge-cat-quickstart">Getting Started</span>
             <h4 class="uniselv-help-card-title">Quick Start: Monitoring Your Account Performance</h4>
