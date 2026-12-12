@@ -63,7 +63,9 @@ TUNING = {
         'Minimum seconds between two capacity warnings.', ()),
     # ---- OpenSSL ---------------------------------------------------------------
     'openssl_runtime_mode': ('php', str, None, None, 'OpenSSL',
-        'Newer OpenSSL from /usr/local/uniselv-openssl: "php" = customer PHP 8.x pools, "php+apache" = also Apache TLS (applied on next Apache restart), "off" = Webuzo bundled OpenSSL. Used only after a live verification passes.', ('choices', ('off', 'php', 'php+apache'))),
+        'Newer OpenSSL from /usr/local/uniselv-openssl: "php" = selected PHP 8.x pools, "php+apache" = also Apache TLS (applied on next Apache restart), "off" = Webuzo bundled OpenSSL. Used only after a live verification passes.', ('choices', ('off', 'php', 'php+apache'))),
+    'openssl_php_versions': ('php85', str, None, None, 'OpenSSL',
+        'Comma-separated PHP versions (e.g. "php85" or "php84,php85") or "all" to apply the newer OpenSSL preload to. Keeping older WordPress pools (e.g. php84) on Webuzo OpenSSL avoids cURL 56 EOF errors with curl-7.', ()),
     # ---- isolation runtime knobs (mirrored to tuning.json) -------------------
     'iso_admission_wait_sec': (10, int, 1, 30, 'PHP capacity (live, no restart)',
         'Seconds a cold site request waits for capacity before the busy page is shown.', ('isolation', 'admissionWaitSeconds')),
@@ -102,6 +104,7 @@ LABELS = {
     'admission_alert_per_hour': 'Warn me after this many busy pages per hour',
     'admission_alert_cooldown_sec': 'Minimum time between two capacity warnings (seconds)',
     'openssl_runtime_mode': 'Use the newer OpenSSL for',
+    'openssl_php_versions': 'PHP versions using newer OpenSSL (e.g. php85, or all)',
     'iso_admission_wait_sec': 'How long a visitor waits for free capacity (seconds)',
     'iso_worker_charge_mode': 'How to reserve memory for each PHP worker',
     'iso_worker_charge_headroom': 'Extra memory safety margin for heavy pages (e.g. wp-admin)',
@@ -113,7 +116,7 @@ LABELS = {
     'iso_master_base_mib': 'Base memory reserved per running site (MiB)',
 }
 # Shown in Simple view; everything else is expert-only (Full view).
-BASIC_KEYS = {'openssl_runtime_mode', 'iso_admission_wait_sec', 'iso_worker_charge_headroom', 'admission_alert_per_hour'}
+BASIC_KEYS = {'openssl_runtime_mode', 'openssl_php_versions', 'iso_admission_wait_sec', 'iso_worker_charge_headroom', 'admission_alert_per_hour'}
 
 _cache = {'at': 0.0, 'values': {}}
 _lock = threading.Lock()

@@ -1200,6 +1200,9 @@ const UniselvResMan = {
                 if (Array.isArray(r.choices) && r.choices.length) {
                     input = '<select class="uniselv-input" data-tune-key="' + esc(r.key) + '" data-tune-type="str">' +
                         r.choices.map((c) => '<option value="' + esc(c) + '"' + (c === r.value ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>';
+                } else if (r.type === 'str') {
+                    input = '<input class="uniselv-input" type="text" data-tune-key="' + esc(r.key) +
+                        '" data-tune-type="str" value="' + esc(r.value) + '">';
                 } else {
                     const step = r.type === 'float' ? 'any' : '1';
                     input = '<input class="uniselv-input" type="number" step="' + step + '" data-tune-key="' + esc(r.key) +

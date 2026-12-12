@@ -188,6 +188,53 @@ class TlsClientTests(unittest.TestCase):
             self.assertTrue(info['effective_allowed'])
             self.assertEqual(info['default_path'], '/usr/local/bin/curl_chrome131')
 
+    def test_resolve_custom_url_validation(self):
+        dl, ver, name = xf._resolve_tlsclient_download('https://example.com/releases/curl-impersonate.tar.gz')
+        self.assertEqual(dl, 'https://example.com/releases/curl-impersonate.tar.gz')
+        self.assertEqual(ver, 'custom')
+        self.assertEqual(name, 'curl-impersonate.tar.gz')
+        with self.assertRaises(ValueError):
+            xf._resolve_tlsclient_download('file:///etc/passwd')
+
+    def test_resolve_github_latest_release(self):
+        payload = {
+            'tag_name': 'v0.9.5',
+            'assets': [
+                {'name': 'libcurl-impersonate-v0.9.5.x86_64-linux-gnu.tar.gz', 'browser_download_url': 'https://example.com/lib.tar.gz'},
+                {'name': 'curl-impersonate-v0.9.5.x86_64-linux-gnu.tar.gz', 'browser_download_url': 'https://example.com/x86_64.tar.gz'},
+                {'name': 'curl-impersonate-v0.9.5.aarch64-linux-gnu.tar.gz', 'browser_download_url': 'https://example.com/arm64.tar.gz'},
+            ]
+        }
+        class FakeResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return xf.json.dumps(payload).encode('utf-8')
+        with mock.patch.object(xf, '_detect_tls_arch', return_value='x86_64'), \
+             mock.patch('urllib.request.urlopen', return_value=FakeResp()):
+            dl, ver, name = xf._resolve_tlsclient_download('')
+        self.assertEqual(dl, 'https://example.com/x86_64.tar.gz')
+        self.assertIn('v0.9.5', ver)
+        self.assertEqual(name, 'curl-impersonate-v0.9.5.x86_64-linux-gnu.tar.gz')
+
+    def test_install_and_uninstall_lifecycle(self):
+        db = make_db()
+        res = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='https://example.com/curl-impersonate.tar.gz')
+        self.assertTrue(res['success'])
+        self.assertTrue(res['managed_installed'])
+        self.assertTrue(res['globally_enabled'])
+        self.assertEqual(res['source_url'], 'https://example.com/curl-impersonate.tar.gz')
+
+        # Clearing source_url should revert to auto-resolve
+        with mock.patch.object(xf, '_resolve_tlsclient_download', return_value=('https://example.com/auto.tar.gz', 'v1.0', 'auto.tar.gz')):
+            res2 = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='')
+        self.assertTrue(res2['success'])
+        self.assertEqual(res2['source_url'], '')
+
+        res3 = xf.uninstall_tlsclient_tools(FakeCollector(), db, 'admin')
+        self.assertTrue(res3['success'])
+        self.assertFalse(res3['managed_installed'])
+        self.assertFalse(res3['globally_enabled'])
+
 
 class Php85ReadinessTests(unittest.TestCase):
     def test_readiness_has_php85_entry(self):
@@ -199,6 +246,46 @@ class Php85ReadinessTests(unittest.TestCase):
     def test_version_compare(self):
         self.assertGreaterEqual(xf._ver_tuple('OpenSSL 3.5.10 1 Jul 2026'), (3, 5))
         self.assertLess(xf._ver_tuple('OpenSSL/3.0.13'), (3, 5))
+
+    def test_openssl_php_version_filter_and_tuning_default(self):
+        import openssl_runtime as osr
+        import tuning
+        self.assertEqual(tuning.get('openssl_php_versions', make_db()), 'php85')
+        self.assertIsNone(osr.parse_php_versions_filter('all'))
+        self.assertIsNone(osr.parse_php_versions_filter('*'))
+        self.assertEqual(osr.parse_php_versions_filter('php85'), {'php85'})
+        self.assertEqual(osr.parse_php_versions_filter('8.4, 85'), {'php84', 'php85'})
+
+    def test_modern_curl_preload_and_validation(self):
+        import openssl_runtime as osr
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as td:
+            ssl_b = pathlib.Path(td) / 'ssl' / '3.5.10'
+            curl_b = pathlib.Path(td) / 'curl' / '8.12.1'
+            (ssl_b / 'lib').mkdir(parents=True)
+            (curl_b / 'lib').mkdir(parents=True)
+            (curl_b / 'lib' / 'libcurl.so.4').write_text('stub')
+            env = osr.preload_env(ssl_b, curl_b)
+            self.assertIn('libcurl.so.4', env['LD_PRELOAD'])
+            self.assertIn('libssl.so.3', env['LD_PRELOAD'])
+        bad = osr.install_modern_curl('8.12.1; rm -rf /')
+        self.assertFalse(bad['success'])
+
+    def test_multi_openssl_manager_admin_and_enduser(self):
+        db = make_db()
+        res = xf.set_openssl_unit_override(FakeCollector(), db, 'admin', 'alice', 'php84', '3.5.10', is_admin=True)
+        self.assertTrue(res['success'])
+        self.assertEqual(res['accounts'][0]['overrides']['php84'], '3.5.10')
+
+        # Non-admin cannot change another user's OpenSSL
+        denied = xf.set_openssl_unit_override(FakeCollector(), db, 'alice', 'bob', 'php84', 'system', is_admin=False)
+        self.assertFalse(denied['success'])
+        self.assertEqual(denied.get('status_code'), 403)
+
+        # Enduser can change own OpenSSL
+        own = xf.set_openssl_unit_override(FakeCollector(), db, 'alice', 'alice', 'php84', 'system', is_admin=False)
+        self.assertTrue(own['success'])
+        self.assertEqual(own['overrides']['php84'], 'system')
 
 
 if __name__ == '__main__':

@@ -323,7 +323,11 @@ class AgentDaemon:
                 print('[OpenSwoole Background Error] ' + str(error), file=sys.stderr)
             try:
                 if not self.handler.maintenance_mode:
-                    report = openssl_runtime.reconcile(tuning.get('openssl_runtime_mode', self.db_path))
+                    report = openssl_runtime.reconcile(
+                        tuning.get('openssl_runtime_mode', self.db_path),
+                        target_versions=tuning.get('openssl_php_versions', self.db_path),
+                        db_path=self.db_path,
+                    )
                     if report.get('changed'):
                         print('[OpenSSL Runtime] ' + json.dumps({k: report.get(k) for k in ('mode', 'build', 'changed', 'apacheRestartNeeded')}), file=sys.stderr, flush=True)
             except Exception as error:

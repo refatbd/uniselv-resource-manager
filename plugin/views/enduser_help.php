@@ -4,7 +4,7 @@
  * Role-specific, searchable, responsive documentation tailored for Webuzo hosting customers.
  */
 $uniselvEuInfo = @json_decode(@file_get_contents(__DIR__ . '/../info.json'), true) ?: [];
-$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.7.0'), ENT_QUOTES, 'UTF-8');
+$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.8.0'), ENT_QUOTES, 'UTF-8');
 $uniselvEuPhp = [];
 foreach ((array)@glob('/usr/local/apps/php*/bin/php') as $_euPhpBin) {
     if (preg_match('#/apps/(php\d{2,3})/bin/php$#', (string)$_euPhpBin, $_euM) && @is_executable($_euPhpBin)) {

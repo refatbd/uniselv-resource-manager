@@ -692,6 +692,240 @@ def tls_health(db_path: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _detect_tls_arch() -> str:
+    import platform
+    m = (platform.machine() or '').lower()
+    if m in ('x86_64', 'amd64'):
+        return 'x86_64'
+    if m in ('aarch64', 'arm64'):
+        return 'aarch64'
+    if m.startswith('armv7') or m == 'armhf':
+        return 'armv7'
+    return m or 'x86_64'
+
+
+def _managed_tls_files(db_path: str) -> List[str]:
+    raw = _settings(db_path).get('platform_tlsclient_managed_files', '')
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        return [str(x) for x in data if isinstance(x, str) and x] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _resolve_tlsclient_download(source_url: str = '') -> Tuple[str, str, str]:
+    """Return (download_url, version_label, asset_name) dynamically from custom URL or GitHub latest release."""
+    import urllib.request
+    src = (source_url or '').strip()
+    if src:
+        if not re.match(r'^https?://[^\s\'"<>]+$', src, re.IGNORECASE):
+            raise ValueError('Source URL must be a valid http(s) URL.')
+        name = src.rstrip('/').split('/')[-1].split('?')[0] or 'custom-tls-client'
+        return src, 'custom', name
+
+    arch = _detect_tls_arch()
+    arch_tokens = {
+        'x86_64': ('x86_64', 'amd64'),
+        'aarch64': ('aarch64', 'arm64'),
+        'armv7': ('armv7', 'armhf'),
+    }.get(arch, (arch,))
+    repos = (
+        'lexiforest/curl-impersonate',
+        'lwthiker/curl-impersonate',
+    )
+    last_err = 'No release found'
+    for repo in repos:
+        api_url = f'https://api.github.com/repos/{repo}/releases/latest'
+        req = urllib.request.Request(api_url, headers={'User-Agent': 'UniSelv-Resource-Manager/1.0', 'Accept': 'application/vnd.github+json'})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                rel = json.loads(resp.read().decode('utf-8', 'replace'))
+        except Exception as e:
+            last_err = str(e)
+            continue
+        tag = str(rel.get('tag_name') or 'latest')
+        assets = rel.get('assets') or []
+        candidates = []
+        for a in assets:
+            aname = str(a.get('name') or '')
+            dl = str(a.get('browser_download_url') or '')
+            low = aname.lower()
+            if not dl or 'linux' not in low:
+                continue
+            if not (low.endswith('.tar.gz') or low.endswith('.tgz') or low.endswith('.tar.xz')):
+                continue
+            if any(skip in low for skip in ('.sha256', '.sig', '.asc', 'libcurl-impersonate')):
+                continue
+            if any(tok in low for tok in arch_tokens):
+                score = (0 if 'gnu' in low else 1, 0 if 'chrome' in low else 1)
+                candidates.append((score, dl, tag, aname))
+        if candidates:
+            candidates.sort(key=lambda x: x[0])
+            _, dl, tag, aname = candidates[0]
+            return dl, f'{repo}@{tag}', aname
+    raise RuntimeError(f'Could not resolve a Linux {arch} curl-impersonate release automatically ({last_err}). Provide a custom release URL.')
+
+
+def _ensure_tls_group() -> None:
+    if os.name == 'nt':
+        return
+    subprocess.run(['groupadd', '-f', TLS_GROUP], capture_output=True, text=True, timeout=10)
+
+
+def _safe_extract_tar(archive_path: str, dest_dir: str) -> None:
+    import tarfile
+    dest_abs = os.path.abspath(dest_dir)
+    with tarfile.open(archive_path, 'r:*') as tf:
+        for member in tf.getmembers():
+            target = os.path.abspath(os.path.join(dest_abs, member.name))
+            if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
+                raise ValueError(f'Unsafe archive member path: {member.name}')
+            if member.issym() or member.islnk():
+                link_target = os.path.abspath(os.path.join(os.path.dirname(target), member.linkname)) if not os.path.isabs(member.linkname) else os.path.abspath(member.linkname)
+                if not (link_target == dest_abs or link_target.startswith(dest_abs + os.sep)):
+                    raise ValueError(f'Unsafe archive symlink target: {member.linkname}')
+        tf.extractall(dest_abs)
+
+
+def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url: Optional[str] = None,
+                            install_root: str = '/opt/curl-impersonate',
+                            bin_dir: str = '/usr/local/bin') -> Dict[str, Any]:
+    """Download and install TLS client tools dynamically (auto-resolved latest release or custom URL)."""
+    import shutil
+    import tempfile
+    import urllib.request
+
+    if source_url is not None:
+        src = str(source_url).strip()
+        _save_setting(db_path, 'platform_tlsclient_source_url', src)
+    else:
+        src = _settings(db_path).get('platform_tlsclient_source_url', '')
+
+    try:
+        dl_url, version_label, asset_name = _resolve_tlsclient_download(src)
+    except Exception as e:
+        return {'success': False, 'error': str(e)}
+
+    if os.name == 'nt':
+        _save_setting(db_path, 'platform_tlsclient_installed_version', version_label)
+        _save_setting(db_path, 'platform_tlsclient_managed_files', json.dumps([f'{bin_dir}/curl_chrome131', install_root]))
+        _save_setting(db_path, 'platform_tlsclient_enabled', '1')
+        pm._record_audit(db_path, actor, 'install_tlsclient_tools', 'server', {'version': version_label, 'url': dl_url})
+        out = get_admin_tlsclient(collector, db_path)
+        out.update({'message': f'Installed {version_label} ({asset_name}) [simulated on Windows].', 'download_url': dl_url})
+        return out
+
+    tmp_dir = tempfile.mkdtemp(prefix='uniselv-tls-')
+    managed: List[str] = []
+    try:
+        dl_path = os.path.join(tmp_dir, asset_name)
+        req = urllib.request.Request(dl_url, headers={'User-Agent': 'UniSelv-Resource-Manager/1.0'})
+        with urllib.request.urlopen(req, timeout=90) as resp, open(dl_path, 'wb') as fh:
+            shutil.copyfileobj(resp, fh)
+
+        low = asset_name.lower()
+        extract_dir = os.path.join(tmp_dir, 'extracted')
+        os.makedirs(extract_dir, exist_ok=True)
+        if low.endswith(('.tar.gz', '.tgz', '.tar.xz', '.txz', '.tar.bz2')):
+            _safe_extract_tar(dl_path, extract_dir)
+        else:
+            shutil.copy2(dl_path, os.path.join(extract_dir, asset_name))
+
+        _ensure_tls_group()
+        gid = grp.getgrnam(TLS_GROUP).gr_gid if grp else 0
+
+        if os.path.exists(install_root):
+            shutil.rmtree(install_root, ignore_errors=True)
+        os.makedirs(install_root, mode=0o755, exist_ok=True)
+        os.chown(install_root, 0, gid)
+
+        # Copy extracted tree into install_root
+        entries = os.listdir(extract_dir)
+        src_tree = os.path.join(extract_dir, entries[0]) if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])) else extract_dir
+        for root_p, dirs, files in os.walk(src_tree):
+            rel = os.path.relpath(root_p, src_tree)
+            dst_dir = install_root if rel == '.' else os.path.join(install_root, rel)
+            os.makedirs(dst_dir, mode=0o755, exist_ok=True)
+            os.chown(dst_dir, 0, gid)
+            for fname in files:
+                sfile = os.path.join(root_p, fname)
+                dfile = os.path.join(dst_dir, fname)
+                if os.path.islink(sfile):
+                    if os.path.lexists(dfile):
+                        os.unlink(dfile)
+                    os.symlink(os.readlink(sfile), dfile)
+                else:
+                    shutil.copy2(sfile, dfile)
+                    is_exec = os.access(sfile, os.X_OK) or bool(TLS_NAME_RE.match(fname))
+                    os.chown(dfile, 0, gid)
+                    os.chmod(dfile, 0o750 if is_exec else 0o644)
+
+        # Link matching TLS binaries into bin_dir
+        os.makedirs(bin_dir, exist_ok=True)
+        linked_count = 0
+        for root_p, _, files in os.walk(install_root):
+            for fname in sorted(files):
+                if not TLS_NAME_RE.match(fname):
+                    continue
+                fpath = os.path.join(root_p, fname)
+                if not os.path.isfile(fpath) or not os.access(fpath, os.X_OK):
+                    continue
+                link_path = os.path.join(bin_dir, fname)
+                if os.path.lexists(link_path) and os.path.islink(link_path):
+                    os.unlink(link_path)
+                if not os.path.exists(link_path):
+                    os.symlink(fpath, link_path)
+                    managed.append(link_path)
+                    linked_count += 1
+        managed.append(install_root)
+
+        _save_setting(db_path, 'platform_tlsclient_managed_files', json.dumps(managed))
+        _save_setting(db_path, 'platform_tlsclient_installed_version', version_label)
+        _save_setting(db_path, 'platform_tlsclient_enabled', '1')
+        pm._record_audit(db_path, actor, 'install_tlsclient_tools', 'server',
+                         {'version': version_label, 'url': dl_url, 'linked': linked_count})
+        sync_tls_permissions(collector, db_path)
+        out = get_admin_tlsclient(collector, db_path)
+        out.update({'message': f'Installed {version_label} ({linked_count} tool(s) linked).', 'download_url': dl_url})
+        return out
+    except Exception as e:
+        return {'success': False, 'error': f'TLS client install failed: {e}'}
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def uninstall_tlsclient_tools(collector: Any, db_path: str, actor: str) -> Dict[str, Any]:
+    """Remove plugin-managed TLS client binaries and revoke permissions."""
+    import shutil
+    managed = _managed_tls_files(db_path)
+    removed = 0
+    if os.name != 'nt':
+        for path in managed:
+            if not (path.startswith('/usr/local/bin/') or path.startswith('/opt/curl-impersonate')):
+                continue
+            try:
+                if os.path.islink(path) or os.path.isfile(path):
+                    os.unlink(path)
+                    removed += 1
+                elif os.path.isdir(path):
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed += 1
+            except Exception:
+                pass
+        if os.path.isdir('/opt/curl-impersonate'):
+            shutil.rmtree('/opt/curl-impersonate', ignore_errors=True)
+    _save_setting(db_path, 'platform_tlsclient_managed_files', '[]')
+    _save_setting(db_path, 'platform_tlsclient_installed_version', '')
+    _save_setting(db_path, 'platform_tlsclient_enabled', '0')
+    pm._record_audit(db_path, actor, 'uninstall_tlsclient_tools', 'server', {'removed': removed})
+    sync_tls_permissions(collector, db_path)
+    out = get_admin_tlsclient(collector, db_path)
+    out['message'] = 'Plugin-managed TLS client tools removed.'
+    return out
+
+
 def get_admin_tlsclient(collector: Any, db_path: str) -> Dict[str, Any]:
     settings = _settings(db_path)
     globally_on = settings.get('platform_tlsclient_enabled', '0') != '0'
@@ -702,7 +936,12 @@ def get_admin_tlsclient(collector: Any, db_path: str) -> Dict[str, Any]:
         user_on = bool(pm.get_user_platform_permissions(db_path, uname).get(TLSCLIENT_KEY))
         matrix.append({'username': uname, 'plan_name': (users[uname] or {}).get('plan_name') or '',
                        'granted': granted, 'user_enabled': user_on, 'effective_allowed': globally_on and user_on})
+    managed = _managed_tls_files(db_path)
     return {'success': True, 'globally_enabled': globally_on, 'custom_paths': _custom_tls_paths(db_path),
+            'managed_installed': bool(managed),
+            'installed_version': settings.get('platform_tlsclient_installed_version', ''),
+            'source_url': settings.get('platform_tlsclient_source_url', ''),
+            'detected_arch': _detect_tls_arch(),
             'binaries': tls_health(db_path), 'user_matrix': matrix}
 
 
@@ -787,31 +1026,36 @@ def php85_openssl_readiness() -> Dict[str, Any]:
                              'global_enabled': True, 'missing': []}
     if os.name == 'nt':
         entry.update(installed=True, runtime_active=True, php_version='8.5.0', web_openssl='OpenSSL 3.5.0',
-                     cli_openssl='OpenSSL 3.0.13', summary='PHP 8.5.0 · web: OpenSSL 3.5.0 · CLI: OpenSSL 3.0.13')
+                     cli_openssl='OpenSSL 3.0.13', modern_curl_installed=False, curl_version='7.87.0',
+                     summary='PHP 8.5.0 · web: OpenSSL 3.5.0 · CLI: OpenSSL 3.0.13 · cURL: 7.87.0')
         return entry
     if not php.is_file():
         entry.update(missing=['php85'], summary='php85 is not installed (install it in Webuzo > Apps).')
         return entry
-    probe = "echo PHP_VERSION,'|',OPENSSL_VERSION_TEXT,'|',(function_exists('curl_version')?curl_version()['ssl_version']:'');"
+    probe = "echo PHP_VERSION,'|',OPENSSL_VERSION_TEXT,'|',(function_exists('curl_version')?curl_version()['ssl_version']:''),'|',(function_exists('curl_version')?curl_version()['version']:'');"
 
     def run(env=None):
         try:
             r = subprocess.run([str(php), '-r', probe], capture_output=True, text=True, timeout=20, env=env)
             parts = (r.stdout or '').strip().split('|')
-            return parts if len(parts) == 3 else None
+            return parts if len(parts) == 4 else None
         except Exception:
             return None
 
     plain = run()
     web = None
+    cbuilds = []
     try:
         import openssl_runtime as osr
         builds = osr.candidate_builds()
+        cbuilds = osr.candidate_curl_builds()
         if builds:
             env = dict(os.environ)
-            env.update(osr.preload_env(builds[-1]))
+            env.update(osr.preload_env(builds[0], cbuilds[0] if cbuilds else None))
             web = run(env)
-            entry['openssl_build'] = str(builds[-1])
+            entry['openssl_build'] = str(builds[0])
+            if cbuilds:
+                entry['curl_build'] = str(cbuilds[0])
     except Exception:
         web = None
     if not plain:
@@ -822,12 +1066,112 @@ def php85_openssl_readiness() -> Dict[str, Any]:
     entry['cli_openssl'] = plain[2] or plain[1]
     web_ssl = (web[2] or web[1]) if web else ''
     entry['web_openssl'] = web_ssl or entry['cli_openssl']
+    entry['modern_curl_installed'] = bool(cbuilds)
+    entry['curl_version'] = (web[3] if web and web[3] else plain[3]) or ''
     best = max(_ver_tuple(entry['web_openssl']), _ver_tuple(entry['cli_openssl']))
     entry['runtime_active'] = best >= (3, 5)
     if not entry['runtime_active']:
         entry['missing'] = ['openssl-3.5']
     cli_ok = _ver_tuple(entry['cli_openssl']) >= (3, 5)
-    entry['summary'] = (f"PHP {plain[0]} · web: {entry['web_openssl']} · CLI: {entry['cli_openssl']}"
+    curl_note = f" · cURL: {entry['curl_version']}" if entry['curl_version'] else ''
+    entry['summary'] = (f"PHP {plain[0]} · web: {entry['web_openssl']} · CLI: {entry['cli_openssl']}{curl_note}"
                         + ('' if cli_ok or not entry['runtime_active'] else
                            ' (CLI jobs such as queue workers use the system OpenSSL)'))
     return entry
+
+
+# ---------------------------------------------------------------------------
+# Multi-OpenSSL Manager (per-account / per-PHP-version selection)
+# ---------------------------------------------------------------------------
+
+def _openssl_php_list() -> List[str]:
+    if os.name == 'nt':
+        return ['php81', 'php82', 'php84', 'php85']
+    import openssl_runtime as osr
+    return osr.php_versions()
+
+
+def get_admin_openssl_manager(collector: Any, db_path: str) -> Dict[str, Any]:
+    import openssl_runtime as osr
+    import tuning
+    builds = [b.name for b in osr.candidate_builds()]
+    if os.name == 'nt' and not builds:
+        builds = ['3.5.10']
+    cbuilds = osr.candidate_curl_builds()
+    mode = tuning.get('openssl_runtime_mode', db_path)
+    default_vers = tuning.get('openssl_php_versions', db_path)
+    php_vers = _openssl_php_list()
+    overrides = osr.load_unit_overrides(db_path)
+    users = _users(collector)
+    accounts = []
+    for uname in sorted(users):
+        accounts.append({
+            'username': uname,
+            'domains': user_domains(uname),
+            'overrides': {pv: overrides.get(f'{pv}:{uname}', 'default') for pv in php_vers},
+        })
+    return {
+        'success': True,
+        'mode': mode,
+        'server_default_versions': default_vers,
+        'available_builds': builds,
+        'modern_curl_installed': bool(cbuilds),
+        'php_versions': php_vers,
+        'accounts': accounts,
+    }
+
+
+def get_user_openssl_manager(collector: Any, db_path: str, username: str) -> Dict[str, Any]:
+    import openssl_runtime as osr
+    import tuning
+    builds = [b.name for b in osr.candidate_builds()]
+    if os.name == 'nt' and not builds:
+        builds = ['3.5.10']
+    cbuilds = osr.candidate_curl_builds()
+    mode = tuning.get('openssl_runtime_mode', db_path)
+    default_vers = tuning.get('openssl_php_versions', db_path)
+    php_vers = _openssl_php_list()
+    overrides = osr.load_unit_overrides(db_path)
+    return {
+        'success': True,
+        'username': username,
+        'domains': user_domains(username),
+        'mode': mode,
+        'server_default_versions': default_vers,
+        'available_builds': builds,
+        'modern_curl_installed': bool(cbuilds),
+        'php_versions': php_vers,
+        'overrides': {pv: overrides.get(f'{pv}:{username}', 'default') for pv in php_vers},
+    }
+
+
+def set_openssl_unit_override(collector: Any, db_path: str, actor: str, username: str,
+                              php_version: str, target: str, is_admin: bool = False) -> Dict[str, Any]:
+    import openssl_runtime as osr
+    if not is_admin and actor != username:
+        return {'success': False, 'error': 'Permission denied', 'status_code': 403}
+    tgt = str(target or 'default').strip()
+    try:
+        if os.name != 'nt':
+            osr.apply_unit_override(username, php_version, tgt, restart=True)
+        else:
+            if not re.fullmatch(r'[a-z_][a-z0-9_-]*', str(username or '')):
+                raise ValueError('Invalid username')
+            if not re.fullmatch(r'php\d{2,3}', str(php_version or '')):
+                raise ValueError('Invalid PHP version')
+            if tgt not in ('default', 'system', '3.5.10') and tgt not in [b.name for b in osr.candidate_builds()]:
+                raise ValueError(f'OpenSSL build {tgt} not found')
+    except ValueError as e:
+        return {'success': False, 'error': str(e), 'status_code': 400}
+
+    overrides = osr.load_unit_overrides(db_path)
+    key = f'{php_version}:{username}'
+    if tgt == 'default':
+        overrides.pop(key, None)
+    else:
+        overrides[key] = tgt
+    _save_setting(db_path, 'openssl_unit_overrides', json.dumps(overrides))
+    pm._record_audit(db_path, actor, 'set_openssl_unit_override', username, {'php_version': php_version, 'target': tgt})
+    res = get_admin_openssl_manager(collector, db_path) if is_admin else get_user_openssl_manager(collector, db_path, username)
+    res['message'] = f'OpenSSL for {username} ({php_version}) set to {tgt}.'
+    return res

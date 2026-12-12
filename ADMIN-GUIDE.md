@@ -249,7 +249,7 @@ A feature works for an account only when **you allow it** (per account, or by pl
 
 ### TLS Client Tools (curl-impersonate / Go utls)
 - **Where:** *Apps & Tools → TLS client tools*. Off for the server by default.
-- Install the binaries yourself (root-owned, not writable by others, in `/usr/local/bin`, `/usr/bin` or `/opt`), or add extra paths in the card. The plugin never downloads them.
+- Click **Install** directly in the panel to auto-resolve and install the latest Linux `curl-impersonate` static release for your server's CPU architecture into `/opt/curl-impersonate` (symlinked in `/usr/local/bin`), or paste a custom `.tar.gz` / binary URL in **Source URL (optional)**. Use **Reinstall / Update** or **Uninstall** anytime. You can also add pre-installed paths in *Extra tool paths* (`/usr/local/bin`, `/usr/bin`, or `/opt`, root-owned).
 - Access follows the Chrome model: group `uniselv-tlsclient`, mode `0750` when on and `0700` when off, ACL per allowed account. Use **Sync permissions** after installing new binaries, and **Test** to check each one.
 - These tools copy a browser TLS fingerprint. On a shared IP, allow only trusted accounts.
 

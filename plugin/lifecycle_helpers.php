@@ -113,3 +113,54 @@ function uniselv_sync_default_php_symlinks(): array {
     }
     return ['success' => true, 'version' => $default_ver, 'synced' => $synced];
 }
+
+function uniselv_revert_openssl_runtime(): void {
+    if (getenv('UNISELV_INI_FILES') !== false) {
+        return;
+    }
+    $dropins = array_merge(
+        glob('/etc/systemd/system/wpiso-fpm-php*.service.d/*uniselv-openssl*.conf') ?: [],
+        ['/etc/systemd/system/golden-apache.service.d/50-uniselv-openssl.conf']
+    );
+    $removed_any = false;
+    $apache_removed = false;
+    foreach ($dropins as $file) {
+        if (is_file($file)) {
+            if (@unlink($file)) {
+                $removed_any = true;
+                if (strpos($file, 'golden-apache.service.d') !== false) {
+                    $apache_removed = true;
+                }
+                @rmdir(dirname($file));
+                echo "[UNISELV] Removed OpenSSL preload drop-in: {$file}\n";
+            }
+        }
+    }
+    if ($removed_any) {
+        @exec('systemctl daemon-reload 2>/dev/null');
+    }
+    if (getenv('UNISELV_SKIP_FPM_RELOAD') === '1') {
+        return;
+    }
+    // Restart any active wpiso-fpm pools that still carry uniselv-openssl / uniselv-curl in /proc/<pid>/environ.
+    $units = [];
+    @exec("systemctl list-units --no-legend --state=active --type=service 'wpiso-fpm-php*.service' 2>/dev/null", $units);
+    foreach ($units as $line) {
+        $parts = preg_split('/\s+/', trim($line));
+        $svc = $parts[0] ?? '';
+        if ($svc === '') continue;
+        $pid = trim((string)@shell_exec('systemctl show -p MainPID --value ' . escapeshellarg($svc) . ' 2>/dev/null'));
+        if (!ctype_digit($pid) || intval($pid) <= 1) continue;
+        $env_raw = @file_get_contents("/proc/{$pid}/environ");
+        if ($env_raw !== false && (strpos($env_raw, 'uniselv-openssl') !== false || strpos($env_raw, 'uniselv-curl') !== false)) {
+            echo "[UNISELV] Restarting {$svc} to drop OpenSSL/cURL preload...\n";
+            @exec('systemctl restart ' . escapeshellarg($svc) . ' 2>/dev/null');
+        }
+    }
+    if ($apache_removed) {
+        @exec('systemctl is-active --quiet golden-apache.service 2>/dev/null', $unused, $rc);
+        if ($rc === 0) {
+            @exec('systemctl reload golden-apache.service 2>/dev/null || systemctl restart golden-apache.service 2>/dev/null');
+        }
+    }
+}

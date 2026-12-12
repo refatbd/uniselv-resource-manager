@@ -98,7 +98,9 @@ $core_scripts = [
     'apache-fcgi-guard.py' => $agent_dir . '/core/apache-fcgi-guard.py',
     'protection-lifecycle.py' => $agent_dir . '/core/protection-lifecycle.py',
     'configuration-audit.py' => $agent_dir . '/core/configuration-audit.py',
-    'fpm_worker_tracker.php' => $agent_dir . '/core/fpm_worker_tracker.php'
+    'fpm_worker_tracker.php' => $agent_dir . '/core/fpm_worker_tracker.php',
+    'build-openssl.sh' => $agent_dir . '/core/build-openssl.sh',
+    'build-curl.sh' => $agent_dir . '/core/build-curl.sh'
 ];
 
 if (is_dir($src_core)) {
@@ -107,7 +109,7 @@ if (is_dir($src_core)) {
         if (file_exists($src_file)) {
             uniselv_checked_copy($src_file, $agent_dir . '/core/' . $fname, ($fname === 'fpm_worker_tracker.php') ? 0755 : 0750);
             
-            if (!in_array($fname, ['fpm_worker_tracker.php', 'apache-fcgi-guard.py', 'protection-lifecycle.py', 'configuration-audit.py'])) {
+            if (!in_array($fname, ['fpm_worker_tracker.php', 'apache-fcgi-guard.py', 'protection-lifecycle.py', 'configuration-audit.py', 'build-openssl.sh', 'build-curl.sh'])) {
                 if (!file_exists($dest_path)) {
                     uniselv_checked_copy($src_file, $dest_path, 0750);
                     chown($dest_path, 'root');

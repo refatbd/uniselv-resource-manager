@@ -1,3 +1,16 @@
+## 1.8.0 — 2026-12-12
+
+- **Multi-OpenSSL Manager (Per-Account / Per-PHP-Version Selection, `agent/openssl_runtime.py`, `agent/extra_features.py`, `plugin/assets/app-extras.js`)**:
+  - Added per-account, per-PHP-version OpenSSL selection (`Follow Server Default`, `System OpenSSL (3.0.x)`, or installed `UniSelv OpenSSL 3.5+` build) in both the Admin Panel and Enduser Panel, backed by `wpiso-fpm-<php_ver>-<username>.service.d/60-uniselv-openssl-override.conf` and immediate FPM pool restart.
+- **Dynamic OpenSSL PHP Version Scoping (`agent/tuning.py`, `agent/openssl_runtime.py`, `agent/agent_daemon.py`)**:
+  - Added `openssl_php_versions` (default `php85`, configurable to comma-separated versions or `all`) so WordPress/legacy pools on `php84`/`php82`/`php81` stay on Webuzo's native OpenSSL 3.0.x by default, avoiding `cURL error 56` (`SSL_ERROR_SYSCALL`) with older `curl-7` + `Connection: close` APIs.
+- **Side-by-Side Modern `libcurl 8.x` Builder (`core/build-curl.sh`, `agent/openssl_runtime.py`, `plugin/assets/app-platform.js`)**:
+  - Added `core/build-curl.sh` to build the latest `curl` release side-by-side in `/usr/local/uniselv-curl/<ver>` against `/usr/local/uniselv-openssl/current` (never modifying Webuzo `curl-7`), with one-click **Install Modern cURL** / **Uninstall Modern cURL** in *Server Capabilities* and automatic `LD_PRELOAD` + `verify()` integration.
+- **Dynamic TLS Client Tools Installer (`agent/extra_features.py`, `plugin/assets/app-extras.js`, `ADMIN-GUIDE.md`)**:
+  - Added one-click **Install / Reinstall / Update** and **Uninstall** controls in *Apps & Tools → TLS client tools*, auto-detecting host CPU architecture (`x86_64`, `aarch64`, `armv7`) and resolving the latest Linux static `curl-impersonate` release (or custom URL override) into `/opt/curl-impersonate` and `/usr/local/bin`.
+- **Clean Deactivate & Uninstall OpenSSL Reversion (`plugin/lifecycle_helpers.php`, `plugin/deactivate.php`, `plugin/uninstall.php`)**:
+  - Added `uniselv_revert_openssl_runtime()` so deactivating or uninstalling the plugin immediately removes `50-uniselv-openssl.conf` and `60-uniselv-openssl-override.conf` drop-ins, reloads systemd, and restarts preloaded `wpiso-fpm-*` pools back to native OpenSSL.
+
 ## 1.7.0 — 2026-12-11
 
 - **WebSocket Relay: Apache VirtualHost proxy routes without a terminal (`agent/extra_features.py`, `agent/ipc_server.py`, `agent/agent_daemon.py`, `plugin/assets/app-extras.js`)**:

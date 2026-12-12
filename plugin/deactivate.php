@@ -42,6 +42,9 @@ if ($taskID && function_exists('task_update')) {
 // Stop the agent service
 uniselv_checked_command('systemctl stop uniselv-resman-agent.service');
 
+// Revert OpenSSL/cURL preload drop-ins and restart affected pools so sites return to native OpenSSL immediately
+uniselv_revert_openssl_runtime();
+
 if ($taskID && function_exists('task_update')) {
     task_update($taskID, 'Cleaning web assets cache', 80);
 }

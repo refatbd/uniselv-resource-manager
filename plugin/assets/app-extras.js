@@ -117,9 +117,10 @@ Object.assign(UniselvResMan, {
         Promise.all([
             new Promise(r => this.callApi('get_wsrelay_status', {}, (e, d) => r(e ? { error: e.message } : (d?.data || d)), { timeoutMs: 60000 })),
             new Promise(r => this.callApi('get_tlsclient_status', {}, (e, d) => r(e ? { error: e.message } : (d?.data || d)), { timeoutMs: 60000 })),
-        ]).then(([ws, tls]) => {
+            new Promise(r => this.callApi('get_openssl_manager', {}, (e, d) => r(e ? { error: e.message } : (d?.data || d)), { timeoutMs: 60000 })),
+        ]).then(([ws, tls, ossl]) => {
             host.textContent = '';
-            host.append(this._renderAdminWsRelay(ws || {}), this._renderAdminTls(tls || {}));
+            host.append(this._renderAdminWsRelay(ws || {}), this._renderAdminTls(tls || {}), this._renderAdminOpenSslMgr(ossl || {}));
         });
     },
 
@@ -193,13 +194,52 @@ Object.assign(UniselvResMan, {
     _renderAdminTls: function(d) {
         const mk = this._mkEl.bind(this);
         const { card, tools } = this._xCard('TLS client tools (curl-impersonate, utls)',
-            'Governs static TLS client binaries that are already on the server, the same way as Chrome: only allowed accounts can run them (group + ACL). Nothing is downloaded or installed by the plugin.',
+            'Install, update, or remove curl-impersonate directly from this panel (auto-resolving the latest release for your server architecture, or from a custom URL) and govern access per account via group + ACL.',
             '#a855f7', 'tlsclient');
         if (d.error) { card.append(mk('p', { class: 'uniselv-x-note bad' }, d.error)); return card; }
         const on = !!d.globally_enabled;
+        const installed = !!d.managed_installed;
+        const arch = d.detected_arch || 'x86_64';
+        const srcRow = mk('div', { class: 'uniselv-x-row', style: 'margin:8px 0 4px' });
+        const srcInp = mk('input', {
+            type: 'text',
+            class: 'form-input',
+            style: 'flex:1;min-width:240px',
+            value: d.source_url || '',
+            placeholder: `Auto-detect latest Linux ${arch} release (or paste custom .tar.gz / binary URL)`
+        });
+        srcRow.append(mk('span', { class: 'uniselv-x-note', style: 'margin:0;white-space:nowrap' }, 'Source URL (optional):'), srcInp);
+
+        const installBtn = this._xBtn(installed ? 'Reinstall / Update' : 'Install', 'btn-primary', async (b) => {
+            const customUrl = srcInp.value.trim();
+            const msg = customUrl
+                ? `Download and install TLS client tools from:\n${customUrl}\n\nBinaries will be placed under /opt/curl-impersonate and linked in /usr/local/bin.`
+                : `Auto-resolve and install the latest Linux ${arch} curl-impersonate release from GitHub into /opt/curl-impersonate?`;
+            if (!await UniselvModal.ask(msg, { title: installed ? 'Update TLS client tools' : 'Install TLS client tools', confirmText: installed ? 'Update' : 'Install' })) return;
+            const r = await this._xCall('install_tlsclient_tools', { source_url: customUrl }, b, 'Installing...');
+            if (r) {
+                UniselvNotify.success(r.message || 'TLS client tools installed.');
+                this.loadAdminExtras();
+            }
+        });
+
+        const uninstallBtn = installed ? this._xBtn('Uninstall', 'btn-danger', async (b) => {
+            if (!await UniselvModal.ask('Remove plugin-managed TLS client tools (/opt/curl-impersonate & /usr/local/bin symlinks) and revoke account ACLs?', {
+                title: 'Uninstall TLS client tools', confirmText: 'Uninstall', danger: true
+            })) return;
+            const r = await this._xCall('uninstall_tlsclient_tools', {}, b, 'Uninstalling...');
+            if (r) {
+                UniselvNotify.success(r.message || 'TLS client tools removed.');
+                this.loadAdminExtras();
+            }
+        }) : null;
+
         tools.prepend(
             this._xBadge(on ? 'ON FOR THIS SERVER' : 'OFF FOR THIS SERVER', on ? 'badge-normal' : 'badge-warning'),
-            this._xBtn(on ? 'Turn off' : 'Turn on', on ? 'btn-danger' : 'btn-primary', async (b) => {
+            installed ? this._xBadge(`MANAGED: ${d.installed_version || 'installed'}`, 'badge-normal') : this._xBadge(`ARCH: ${arch}`, 'badge-neutral'),
+            installBtn,
+            ...(uninstallBtn ? [uninstallBtn] : []),
+            this._xBtn(on ? 'Turn off' : 'Turn on', on ? 'btn-outline' : 'btn-primary', async (b) => {
                 const ok = await UniselvModal.ask(on ? 'Turn off TLS client tools? The binaries become root-only (0700).' : 'Turn on TLS client tools? Allowed accounts that switched them on can run them.',
                     { title: 'TLS client tools', confirmText: on ? 'Turn off' : 'Turn on', danger: on });
                 if (!ok) return;
@@ -211,6 +251,7 @@ Object.assign(UniselvResMan, {
                 if (r) UniselvNotify.success(`Permissions synced for ${(r.binaries || []).length} file(s).`);
             })
         );
+        card.append(srcRow);
         card.append(mk('p', { class: 'uniselv-x-note' }, 'Shared IP: these tools copy a browser\'s TLS fingerprint. Misuse (aggressive scraping, getting around site protections) can get the server IP blocked for every customer. Allow only accounts you trust.'));
         const bins = d.binaries || [];
         card.append(mk('h6', { class: 'uniselv-x-h6' }, `Tools found (${bins.length})`));
@@ -252,6 +293,64 @@ Object.assign(UniselvResMan, {
         return card;
     },
 
+    _osslOptions: function(builds) {
+        const opts = [
+            { value: 'default', label: 'Follow Server Default' },
+            { value: 'system', label: 'System OpenSSL (3.0.x)' },
+        ];
+        (builds || []).forEach(b => opts.push({ value: b, label: `UniSelv OpenSSL ${b}` }));
+        return opts;
+    },
+
+    _renderAdminOpenSslMgr: function(d) {
+        const mk = this._mkEl.bind(this);
+        const { card, tools } = this._xCard('Multi-OpenSSL Manager (Per-Account / PHP Pool)',
+            'Like MultiPHP Manager: choose which OpenSSL version each account and PHP pool uses. Changes take effect immediately for that pool without affecting other sites.',
+            '#10b981', 'openssl');
+        if (d.error) { card.append(mk('p', { class: 'uniselv-x-note bad' }, d.error)); return card; }
+        tools.prepend(
+            this._xBadge(`MODE: ${(d.mode || 'off').toUpperCase()}`, d.mode === 'off' ? 'badge-warning' : 'badge-normal'),
+            this._xBadge(`DEFAULT: ${d.server_default_versions || 'php85'}`, 'badge-neutral')
+        );
+        const phpVers = d.php_versions || [];
+        const opts = this._osslOptions(d.available_builds);
+        const accounts = d.accounts || [];
+        if (!accounts.length || !phpVers.length) {
+            card.append(mk('p', { class: 'uniselv-x-empty' }, 'No accounts or PHP pools found.'));
+            return card;
+        }
+        const wrap = mk('div', { class: 'uniselv-table-wrap uniselv-x-table' });
+        const t = mk('table', { class: 'uniselv-table' });
+        const h = t.createTHead().insertRow();
+        ['Account', 'Domains', ...phpVers.map(v => v.toUpperCase())].forEach(c => h.append(mk('th', {}, c)));
+        const tb = t.createTBody();
+        accounts.forEach(acc => {
+            const tr = tb.insertRow();
+            const domTxt = (acc.domains || []).length ? acc.domains.slice(0, 3).join(', ') + (acc.domains.length > 3 ? ` (+${acc.domains.length - 3})` : '') : '-';
+            const cells = [mk('strong', {}, acc.username), mk('small', {}, domTxt)];
+            phpVers.forEach(pv => {
+                const sel = mk('select', { class: 'uniselv-form-select', style: 'min-width:165px;padding:4px 8px;font-size:0.82rem;' });
+                opts.forEach(o => sel.append(mk('option', { value: o.value }, o.label)));
+                sel.value = (acc.overrides && acc.overrides[pv]) || 'default';
+                sel.onchange = async () => {
+                    const target = sel.value;
+                    sel.disabled = true;
+                    const r = await this._xCall('set_openssl_unit_override', { username: acc.username, php_version: pv, target }, null);
+                    sel.disabled = false;
+                    if (r) {
+                        UniselvNotify.success(r.message || `Updated ${acc.username} (${pv}).`);
+                        card.replaceWith(this._renderAdminOpenSslMgr(r));
+                    }
+                };
+                cells.push(sel);
+            });
+            cells.forEach(v => { const td = tr.insertCell(); if (v instanceof Node) td.append(v); else td.textContent = String(v); });
+        });
+        wrap.append(t);
+        card.append(wrap);
+        return card;
+    },
+
     // ==================== CUSTOMER ====================
     loadEnduserExtras: function() {
         const mounts = [this._xMount('tab-services', 'uniselv-enduser-extras')].filter(Boolean);
@@ -267,15 +366,59 @@ Object.assign(UniselvResMan, {
         Promise.all([
             new Promise(r => this.callApi('wsrelay', { op: 'list' }, (e, d) => r(e ? { error: e.message } : (d?.data || d)), { timeoutMs: 60000 })),
             new Promise(r => this.callApi('tlsclient', { op: 'info' }, (e, d) => r(e ? { error: e.message } : (d?.data || d)), { timeoutMs: 60000 })),
-        ]).then(([ws, tls]) => {
-            this._extrasUser = { ws: ws || {}, tls: tls || {} };
+            new Promise(r => this.callApi('openssl_mgr', { op: 'list' }, (e, d) => r(e ? { error: e.message } : (d?.data || d)), { timeoutMs: 60000 })),
+        ]).then(([ws, tls, ossl]) => {
+            this._extrasUser = { ws: ws || {}, tls: tls || {}, ossl: ossl || {} };
             mounts.forEach(m => {
                 m.textContent = '';
                 const grid = this._mkEl('div', { class: 'uniselv-x-grid' });
-                grid.append(this._renderUserWsRelay(ws || {}), this._renderUserTls(tls || {}));
+                grid.append(this._renderUserWsRelay(ws || {}), this._renderUserTls(tls || {}), this._renderUserOpenSslMgr(ossl || {}));
                 m.append(grid);
             });
         });
+    },
+
+    _renderUserOpenSslMgr: function(d) {
+        const mk = this._mkEl.bind(this);
+        const { card, tools } = this._xCard('Multi-OpenSSL Manager',
+            'Choose which OpenSSL version each of your PHP versions uses. Keep System OpenSSL (3.0.x) for WordPress/legacy APIs, or pick UniSelv OpenSSL 3.5+ for modern TLS.',
+            '#10b981', 'guide-openssl');
+        if (d.error) { card.append(mk('p', { class: 'uniselv-x-note bad' }, d.error)); return card; }
+        tools.prepend(this._xBadge(`SERVER DEFAULT: ${d.server_default_versions || 'php85'}`, 'badge-neutral'));
+        const doms = d.domains || [];
+        if (doms.length) {
+            card.append(mk('p', { class: 'uniselv-x-note' }, `Account domains: ${doms.join(', ')}`));
+        }
+        const phpVers = d.php_versions || [];
+        const opts = this._osslOptions(d.available_builds);
+        const wrap = mk('div', { class: 'uniselv-table-wrap uniselv-x-table' });
+        const t = mk('table', { class: 'uniselv-table' });
+        const h = t.createTHead().insertRow();
+        ['PHP Version', 'OpenSSL Version'].forEach(c => h.append(mk('th', {}, c)));
+        const tb = t.createTBody();
+        phpVers.forEach(pv => {
+            const tr = tb.insertRow();
+            const sel = mk('select', { class: 'uniselv-form-select', style: 'min-width:210px;padding:4px 8px;font-size:0.82rem;' });
+            opts.forEach(o => sel.append(mk('option', { value: o.value }, o.label)));
+            sel.value = (d.overrides && d.overrides[pv]) || 'default';
+            sel.onchange = async () => {
+                const target = sel.value;
+                sel.disabled = true;
+                const r = await this._xCall('openssl_mgr', { op: 'set', php_version: pv, target }, null);
+                sel.disabled = false;
+                if (r) {
+                    UniselvNotify.success(r.message || `Updated ${pv} OpenSSL.`);
+                    this.loadEnduserExtras();
+                }
+            };
+            [mk('strong', {}, pv.toUpperCase()), sel].forEach(v => {
+                const td = tr.insertCell();
+                if (v instanceof Node) td.append(v); else td.textContent = String(v);
+            });
+        });
+        wrap.append(t);
+        card.append(wrap);
+        return card;
     },
 
     _renderUserWsRelay: function(d) {

@@ -641,7 +641,7 @@ class IpcRequestHandler:
                     'control_laravel_service', 'sync_laravel_workers', 'enduser_redis_action', 'scan_app_logs', 'truncate_app_log',
                     'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
                     'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'enduser_service_test',
-                    'get_enduser_features', 'save_enduser_feature', 'enduser_wsrelay', 'enduser_tlsclient'}
+                    'get_enduser_features', 'save_enduser_feature', 'enduser_wsrelay', 'enduser_tlsclient', 'enduser_openssl_mgr'}
                 reseller_admin = {'get_admin_accounts', 'get_admin_account_detail', 'set_temporary_override', 'cancel_temporary_override', 'get_audit_log', 'get_admin_audit_limits', 'audit_limits'}
                 if action not in reseller_common | reseller_admin:
                     return {'error': 'Forbidden: Server-wide action requires root', 'status_code': 403}
@@ -727,6 +727,13 @@ class IpcRequestHandler:
                 if str(params.get('op') or 'info') == 'test':
                     return extra_features.test_tlsclient(self.collector, self.db_path, target_user, str(params.get('path') or ''))
                 return extra_features.get_user_tlsclient(self.collector, self.db_path, target_user)
+            elif action == 'enduser_openssl_mgr':
+                if str(params.get('op') or 'list') == 'set':
+                    return extra_features.set_openssl_unit_override(
+                        self.collector, self.db_path, user, target_user,
+                        str(params.get('php_version') or ''), str(params.get('target') or 'default'), is_admin=False
+                    )
+                return extra_features.get_user_openssl_manager(self.collector, self.db_path, target_user)
             elif action == 'enduser_warp_test':
                 return platform_manager.run_user_warp_test(target_user, self.db_path, is_admin=False)
             elif action == 'enduser_service_test':
@@ -919,6 +926,31 @@ class IpcRequestHandler:
                 return extra_features.sync_tls_permissions(self.collector, self.db_path)
             elif action == 'run_admin_tlsclient_test':
                 return extra_features.test_tlsclient(self.collector, self.db_path, 'root', str(params.get('path') or ''), is_admin=True)
+            elif action == 'install_tlsclient_tools':
+                return extra_features.install_tlsclient_tools(self.collector, self.db_path, user, params.get('source_url'))
+            elif action == 'uninstall_tlsclient_tools':
+                return extra_features.uninstall_tlsclient_tools(self.collector, self.db_path, user)
+            elif action == 'install_modern_curl':
+                import openssl_runtime as osr
+                return osr.install_modern_curl(
+                    str(params.get('version') or ''),
+                    mode=tuning.get('openssl_runtime_mode', self.db_path),
+                    target_versions=tuning.get('openssl_php_versions', self.db_path),
+                )
+            elif action == 'uninstall_modern_curl':
+                import openssl_runtime as osr
+                return osr.uninstall_modern_curl(
+                    mode=tuning.get('openssl_runtime_mode', self.db_path),
+                    target_versions=tuning.get('openssl_php_versions', self.db_path),
+                )
+            elif action == 'get_openssl_manager':
+                return extra_features.get_admin_openssl_manager(self.collector, self.db_path)
+            elif action == 'set_openssl_unit_override':
+                return extra_features.set_openssl_unit_override(
+                    self.collector, self.db_path, user,
+                    str(params.get('username') or ''), str(params.get('php_version') or ''),
+                    str(params.get('target') or 'default'), is_admin=True
+                )
             elif action == 'get_chrome_status':
                 return platform_manager.get_chrome_engine_status(self.collector, self.db_path)
             elif action == 'install_chrome_engine':

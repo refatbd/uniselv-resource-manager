@@ -513,7 +513,37 @@ Object.assign(UniselvResMan, {
                 } else if (row.key === 'php85') {
                     const chk = mk('button', { class: 'uniselv-btn btn-outline btn-sm', type: 'button', title: 'Run the PHP 8.5 / OpenSSL check again' }, 'Check again');
                     chk.onclick = () => this.loadPlatformAdmin();
-                    actTd.append(chk);
+                    const mcInst = Boolean(row.info?.modern_curl_installed);
+                    const mcBtn = mk('button', {
+                        class: `uniselv-btn btn-sm ${mcInst ? 'btn-danger' : 'btn-primary'}`,
+                        type: 'button',
+                        title: 'Build or remove side-by-side modern libcurl 8.x linked against OpenSSL 3.5'
+                    }, mcInst ? 'Uninstall Modern cURL' : 'Install Modern cURL');
+                    mcBtn.onclick = async () => {
+                        const ok = await UniselvModal.ask(
+                            mcInst
+                                ? 'Remove side-by-side modern libcurl (/usr/local/uniselv-curl) and revert PHP pools to Webuzo curl-7?'
+                                : 'Build and activate the latest side-by-side modern libcurl 8.x linked against OpenSSL 3.5? This resolves cURL 56 EOF issues when using OpenSSL 3.5 on PHP pools.',
+                            { title: mcInst ? 'Uninstall Modern cURL' : 'Install Modern cURL', confirmText: mcInst ? 'Uninstall' : 'Install', danger: mcInst }
+                        );
+                        if (!ok) return;
+                        mcBtn.disabled = true;
+                        mcBtn.textContent = mcInst ? 'Removing...' : 'Building...';
+                        try {
+                            const r = await this.apiCall(mcInst ? 'uninstall_modern_curl' : 'install_modern_curl', {});
+                            if (r && r.success) {
+                                UniselvNotify.success(r.message || 'Done');
+                                this.loadPlatformAdmin();
+                            } else {
+                                UniselvNotify.error((r && r.error) || 'Operation failed');
+                            }
+                        } catch (e) {
+                            UniselvNotify.error(e.message || 'Request failed');
+                        } finally {
+                            mcBtn.disabled = false;
+                        }
+                    };
+                    actTd.append(chk, mcBtn);
                 } else {
                     if (row.installTarget) {
                         const ib = mk('button', { class: 'uniselv-btn btn-primary btn-sm', type: 'button' }, `Install ${row.installTarget.toUpperCase()}`);

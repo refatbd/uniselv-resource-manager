@@ -347,6 +347,9 @@ if ($is_fixture_mode) {
     exit(0);
 }
 
+// Revert OpenSSL/cURL preload drop-ins and restart affected pools
+uniselv_revert_openssl_runtime();
+
 // Remove chains directory if present
 $protection_lifecycle = '/usr/local/uniselv-resman/core/protection-lifecycle.py';
 if (is_file($protection_lifecycle)) uniselv_checked_command('/usr/bin/python3 ' . escapeshellarg($protection_lifecycle) . ' uninstall');

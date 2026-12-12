@@ -1,4 +1,6 @@
-Current runtime release: **1.7.0**. WebSocket Relay (customer self-service Apache proxy routes for Laravel Reverb, Socket.IO and other WebSocket apps on their own domain and ports, configtest-gated graceful reload with rollback), TLS client tools governance (curl-impersonate / Go utls, group + ACL, off by default), PHP 8.5 + OpenSSL 3.5 readiness check, and Customer Feature Switches (admin allows, customer switches on) with full Bangla customer UI. See [changelog](CHANGELOG.md).
+Current runtime release: **1.8.0**. Multi-OpenSSL Manager (per-account and per-PHP-version selection in Admin & Enduser panels), dynamic `openssl_php_versions` scoping (default `php85`), side-by-side Modern `libcurl 8.x` builder (`core/build-curl.sh`) linked against OpenSSL 3.5+, one-click dynamic TLS Client Tools (`curl-impersonate`) installer/uninstaller, and complete OpenSSL/FPM cleanup on plugin deactivation/uninstall. See [changelog](CHANGELOG.md).
+
+> Previous release **1.7.0**, 2026-12-11. WebSocket Relay (customer self-service Apache proxy routes for Laravel Reverb, Socket.IO and other WebSocket apps on their own domain and ports, configtest-gated graceful reload with rollback), TLS client tools governance (curl-impersonate / Go utls, group + ACL, off by default), PHP 8.5 + OpenSSL 3.5 readiness check, and Customer Feature Switches (admin allows, customer switches on) with full Bangla customer UI. See [changelog](CHANGELOG.md).
 
 > Previous release **1.6.3**, 2026-12-06. Cloudflare WARP Local SOCKS5 Proxy Governance (`127.0.0.1:40000`, `nftables` UID owner firewall, `warp-cli` lockdown, 5-minute drift self-healing, Consumer WARP+ licensing, CSF egress diagnostics + Webuzo CSF UI guidance & live tunnel check, and 9-Services Stack Suite), Dynamic Server & Plugin Port Inventory (`3B`, `ss -H -tulnp` live host + Webuzo socket conflict prevention), Dashboard Throttled Queue-Load Clarity (`Queue load from CPU-throttled accounts; cores not saturated` indicator & configurable thresholds), Elastic PHP-FPM Worker Lease & Fair-Demand Ceiling Alignment (`accountCeiling` scaling & graceful shrink), Accurate `golden.slice` Aggregate CPU & Per-Account Monotonic Telemetry Accounting, Autonomous Redis ACL Backup & Upgrade Recovery, Golden Shield Vendor-Upgrade Healing (`apachectl` & Shared Redis), Systemd Transient Scope Leak Elimination, Strict PHP-JS-IPC Contract Hardening, Autonomous Environment Healing, Strict INI Permission Defense, Duplicate Extension Sanitization, Launcher Drift & Symlink Self-Healing, Precision Operations Console, Universal Light & Dark Mode Governance, Zero-Terminal Laravel Platform Operations, and Automated Webuzo Admin Governance across Admin (`act=uniselv-resman`) and Enduser (`act=uniselv-resman`), featuring instant 1-click diagnostic testing for Redis 6+, Supervisor, Laravel Queue Workers, Laravel Horizon, Laravel Reverb (WebSockets), Laravel Task Scheduler, Chrome Headless Engine, OpenSwoole/RoadRunner, and Cloudflare WARP Proxy, OS build preflight toolchain installers, multi-tenant Redis ACL isolation, group-governed headless rendering, and 100% technical English developer documentation. See [changelog](CHANGELOG.md).
 
@@ -150,7 +152,7 @@ uniselv-resource-manager/
 │   ├── extra_features.py           # WebSocket Relay, TLS client tools, PHP 8.5 readiness
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.7.0`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.8.0`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -170,7 +172,7 @@ uniselv-resource-manager/
 │   │   └── i18n-bn.js              # Bangla translation layer
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.7.0.zip        # Release archive for v1.7.0
+├── uniselv-resman-1.8.0.zip        # Release archive for v1.8.0
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design
