@@ -4,7 +4,7 @@
  * Role-specific, searchable, responsive documentation tailored for Webuzo hosting customers.
  */
 $uniselvEuInfo = @json_decode(@file_get_contents(__DIR__ . '/../info.json'), true) ?: [];
-$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.8.0'), ENT_QUOTES, 'UTF-8');
+$uniselvEuVersion = htmlspecialchars((string)($uniselvEuInfo['version'] ?? '1.8.1'), ENT_QUOTES, 'UTF-8');
 $uniselvEuPhp = [];
 foreach ((array)@glob('/usr/local/apps/php*/bin/php') as $_euPhpBin) {
     if (preg_match('#/apps/(php\d{2,3})/bin/php$#', (string)$_euPhpBin, $_euM) && @is_executable($_euPhpBin)) {
@@ -269,6 +269,21 @@ broadcast(new OrderUpdated($order));</code></pre>
             </div>
         </div>
 
+        <!-- 5B. WEBSOCKET RELAY & VOICE RELAY GUIDE -->
+        <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-wsrelay" style="border-top: 3px solid #0ea5e9;">
+            <span class="uniselv-help-badge" style="background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;">WebSocket Relay</span>
+            <h4 class="uniselv-help-card-title">WebSocket Relay &amp; OpenSwoole Voice Relay (No Terminal)</h4>
+            <div class="uniselv-help-card-desc">
+                <p><strong>How Apache WebSocket Relay + OpenSwoole Work Together:</strong> Browsers connect to <code>wss://yourdomain.com/api/ws/...</code> over port <code>443</code>. Apache routes that path via <strong>WebSocket Relay</strong> to your private loopback port (<code>127.0.0.1:&lt;port&gt;</code>), where the <strong>OpenSwoole Voice Relay Worker</strong> (<code>claude:voice-relay-serve</code>) bridges the live audio/WebRTC stream.</p>
+                <ol style="margin:6px 0 10px 18px;font-size:0.84rem;line-height:1.6;">
+                    <li><strong>Step 1 — Start the Voice Relay Worker:</strong> Open <em>App Services &amp; Tools → WebSocket Relay</em>, enter your Laravel folder (e.g. <code>public_html</code> or <code>clone.uniselv.com</code>), select your assigned port, and click <strong>Start Voice Relay Worker</strong>.</li>
+                    <li><strong>Step 2 — Add the Apache WebSocket Route:</strong> In the same card, choose your domain, click the <strong><code>/api/ws</code></strong> preset button, select the <strong>exact same port</strong>, and click <strong>Save &amp; activate</strong>.</li>
+                    <li><strong>Step 3 — Match the Port in Your App Settings:</strong> Set that same port and a 32+ character Secret Key in your app&apos;s Admin <em>Platform Settings → Voice Relay</em> section.</li>
+                </ol>
+                <p style="font-size:0.8rem;color: var(--uniselv-text-muted);margin:0;"><strong>Verify:</strong> Click <strong>Test</strong> next to the route in <em>WebSocket Relay</em> to confirm port listening, Apache config syntax, and live WebSocket upgrade.</p>
+            </div>
+        </div>
+
         <!-- 6. LARAVEL SCHEDULER GUIDE -->
         <div class="uniselv-help-card" data-cat="stack-suite laravel" id="help-topic-guide-scheduler" style="border-top: 3px solid #06b6d4;">
             <span class="uniselv-help-badge" style="background:#ecfeff;color:#0891b2;border:1px solid #cffafe;">Stack Guide 6 / 9</span>
@@ -422,24 +437,6 @@ const browser = await puppeteer.launch({
 
 
         <!-- 1. QUICK START -->
-        <div class="uniselv-help-card" data-cat="stack-suite laravel features" id="help-topic-guide-wsrelay" style="border-top: 3px solid #0ea5e9;">
-            <span class="uniselv-help-badge badge-cat-features">WebSocket Relay</span>
-            <h4 class="uniselv-help-card-title">WebSocket Relay: put your WebSocket app on your domain</h4>
-            <div class="uniselv-help-card-desc">
-                Use this when your app runs its own server on one of your ports (Laravel Reverb, Socket.IO, a Node or Python WebSocket server) and visitors should reach it at <code>wss://your-domain/path</code>.
-                <ol style="margin: 6px 0 10px 20px; padding: 0; line-height: 1.6;">
-                    <li>Switch on <strong>WebSocket Relay</strong> in <em>Feature Switches</em> (your hosting provider must allow it first).</li>
-                    <li>Start your WebSocket server on one of your ports (shown in the port list; Reverb has its own port).</li>
-                    <li>In <em>App Services &amp; Tools &rarr; WebSocket Relay</em> pick your domain, a path (for Reverb: <code>/app</code>) and the port, then <strong>Save &amp; activate</strong>. It goes live within seconds.</li>
-                    <li>Click <strong>Test</strong>. It checks that your app answers on the port, that the relay is active, and does a real WebSocket handshake through the web server.</li>
-                </ol>
-                <strong>Laravel Reverb .env:</strong> <code>REVERB_HOST=your-domain.com</code>, <code>REVERB_PORT=443</code>, <code>REVERB_SCHEME=https</code> (the server side keeps <code>REVERB_SERVER_PORT</code> = your Reverb port).<br>
-                <strong>Socket.IO:</strong> path <code>/socket.io</code> and your Node port.<br>
-                <strong>Test results:</strong> <em>101</em> = works. <em>503/502</em> = your app is not running. <em>400/426</em> = your app answered, the relay itself works.<br>
-                <strong>Limits:</strong> up to 10 relays and 12 changes per hour. Pause keeps a relay saved but takes it out of the web server.
-            </div>
-        </div>
-
         <div class="uniselv-help-card" data-cat="stack-suite features" id="help-topic-guide-tlsclient" style="border-top: 3px solid #a855f7;">
             <span class="uniselv-help-badge badge-cat-features">TLS client tools</span>
             <h4 class="uniselv-help-card-title">TLS client tools (curl-impersonate, utls)</h4>

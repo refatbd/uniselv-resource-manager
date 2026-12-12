@@ -465,13 +465,19 @@ Object.assign(UniselvResMan, {
             const dom = mk('select', { class: 'uniselv-form-input', 'aria-label': 'Domain' });
             (d.domains || []).forEach(x => dom.append(mk('option', { value: x }, x)));
             const path = mk('input', { class: 'uniselv-form-input', value: '/app', placeholder: '/app', 'aria-label': 'Path' });
+            const presets = mk('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;' });
+            ['/app', '/ws', '/socket.io', '/api/ws'].forEach(p => {
+                const chip = mk('button', { type: 'button', class: 'btn-outline', style: 'padding:2px 8px;font-size:11px;border-radius:6px;' }, p);
+                chip.addEventListener('click', () => { path.value = p; });
+                presets.append(chip);
+            });
             const port = mk('select', { class: 'uniselv-form-input', 'aria-label': 'Port' });
             (d.ports || []).forEach(p => port.append(mk('option', { value: p.port }, `${p.port} (${p.label})`)));
             const reverb = (d.ports || []).find(p => p.label === 'reverb');
             if (reverb) port.value = String(reverb.port);
             const tlsChk = mk('input', { type: 'checkbox', id: 'x-ws-tls' });
             form.append(
-                mk('label', {}, 'Domain', dom), mk('label', {}, 'Path', path), mk('label', {}, 'Your app port', port),
+                mk('label', {}, 'Domain', dom), mk('label', {}, 'Path', path, presets), mk('label', {}, 'Your app port', port),
                 mk('label', { class: 'uniselv-x-check' }, tlsChk, ' My app itself uses TLS (wss/https)'),
                 this._xBtn('Save & activate', 'btn-primary', async (b) => {
                     const res = await this._xCall('wsrelay', { op: 'save', domain: dom.value, path: path.value.trim(), port: port.value, upstream_tls: tlsChk.checked ? '1' : '0', enabled: '1' }, b, 'Applying...');
@@ -479,6 +485,34 @@ Object.assign(UniselvResMan, {
                 }));
             card.append(form);
             card.append(mk('p', { class: 'uniselv-x-hint' }, `For Laravel Reverb use path /app and port ${reverb ? reverb.port : 'reverb'}, then set REVERB_HOST to your domain, REVERB_PORT=443 and REVERB_SCHEME=https.`));
+
+            // 1-Click Managed Voice Relay Worker (runs claude:voice-relay-serve on assigned port without terminal)
+            const vrBox = mk('div', { style: 'margin-top:12px;padding-top:12px;border-top:1px dashed var(--uniselv-border);' });
+            vrBox.append(mk('div', { style: 'font-size:0.84rem;font-weight:700;margin-bottom:6px;color:var(--uniselv-text-main);' }, 'Managed OpenSwoole Voice Relay Worker (No Terminal)'));
+            const vrForm = mk('div', { class: 'uniselv-x-form uniselv-x-form-grid' });
+            const appPathInp = mk('input', { class: 'uniselv-form-input', value: 'public_html', placeholder: 'e.g. public_html or clone.uniselv.com', 'aria-label': 'Laravel App Path' });
+            const vrPort = mk('select', { class: 'uniselv-form-input', 'aria-label': 'Voice Relay Port' });
+            (d.ports || []).forEach(p => vrPort.append(mk('option', { value: p.port }, `${p.port} (${p.label})`)));
+            const vrDefault = (d.ports || []).find(p => p.label === 'voice_relay') || (d.ports || [])[5] || reverb;
+            if (vrDefault) vrPort.value = String(vrDefault.port);
+            vrForm.append(
+                mk('label', {}, 'Laravel Folder (inside home)', appPathInp),
+                mk('label', {}, 'Relay Port', vrPort),
+                this._xBtn('Start Voice Relay Worker', 'btn-outline', async (b) => {
+                    const res = await this._xCall('save_laravel_service', {
+                        service_type: 'voice_relay',
+                        app_path: appPathInp.value.trim(),
+                        port: vrPort.value,
+                        enabled: '1'
+                    }, b, 'Starting...');
+                    if (res && res.success !== false) {
+                        UniselvNotify.success(res.message || `Voice Relay started on 127.0.0.1:${vrPort.value}.`);
+                        if (typeof this.loadServices === 'function') this.loadServices();
+                    }
+                })
+            );
+            vrBox.append(vrForm, mk('p', { class: 'uniselv-x-hint' }, 'Starts php artisan claude:voice-relay-serve in the background via systemd. Pair it with WebSocket Relay path /api/ws on the same port.'));
+            card.append(vrBox);
         }
         return card;
     },

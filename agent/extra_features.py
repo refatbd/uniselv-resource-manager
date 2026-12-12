@@ -834,7 +834,11 @@ def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url
             shutil.copy2(dl_path, os.path.join(extract_dir, asset_name))
 
         _ensure_tls_group()
-        gid = grp.getgrnam(TLS_GROUP).gr_gid if grp else 0
+        try:
+            import grp as _grp
+            gid = _grp.getgrnam(TLS_GROUP).gr_gid
+        except Exception:
+            gid = 0
 
         if os.path.exists(install_root):
             shutil.rmtree(install_root, ignore_errors=True)

@@ -1,3 +1,13 @@
+## 1.8.1 — 2026-12-12
+
+- **Managed OpenSwoole Voice Relay Worker (No-Terminal 1-Click, `agent/platform_manager.py`, `plugin/agent/platform_manager.py`, `plugin/assets/app-extras.js`)**:
+  - Added `'voice_relay'` to `SERVICE_TYPES`, `PLATFORM_PERMISSION_KEYS`, `DEFAULT_PLATFORM_SETTINGS['platform_laravel_allowed_types']`, and `ensure_account_port_allocation()` (`voice_relay_port` inside the account's reserved 10-port block).
+  - Added `_build_laravel_exec_command()` support for `voice_relay` (`php artisan claude:voice-relay-serve --host=127.0.0.1 --port={port}`) and an inline **Managed OpenSwoole Voice Relay Worker (No Terminal)** 1-click starter in *Enduser Panel → App Services & Tools → WebSocket Relay*.
+  - Added upgrade-safe `load_platform_settings()` migration so existing installations with the legacy `'queue,horizon,reverb,scheduler'` setting automatically allow `'voice_relay'` without manual SQLite updates (while preserving explicit custom admin restrictions).
+- **WebSocket Relay `/api/ws` Preset & End-User Help Guide (`plugin/assets/app-extras.js`, `plugin/views/enduser_help.php`)**:
+  - Added `/app`, `/ws`, `/socket.io`, and `/api/ws` one-click path preset chips in the customer WebSocket Relay form.
+  - Updated `#help-topic-guide-wsrelay` with step-by-step OpenSwoole Voice Relay + Apache WebSocket Relay instructions and removed the duplicate help card ID.
+
 ## 1.8.0 — 2026-12-12
 
 - **Multi-OpenSSL Manager (Per-Account / Per-PHP-Version Selection, `agent/openssl_runtime.py`, `agent/extra_features.py`, `plugin/assets/app-extras.js`)**:

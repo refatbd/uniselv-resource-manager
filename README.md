@@ -1,4 +1,6 @@
-Current runtime release: **1.8.0**. Multi-OpenSSL Manager (per-account and per-PHP-version selection in Admin & Enduser panels), dynamic `openssl_php_versions` scoping (default `php85`), side-by-side Modern `libcurl 8.x` builder (`core/build-curl.sh`) linked against OpenSSL 3.5+, one-click dynamic TLS Client Tools (`curl-impersonate`) installer/uninstaller, and complete OpenSSL/FPM cleanup on plugin deactivation/uninstall. See [changelog](CHANGELOG.md).
+Current runtime release: **1.8.1**. Managed OpenSwoole Voice Relay Worker (1-click no-terminal `claude:voice-relay-serve` supervision & `voice_relay_port` allocation), WebSocket Relay `/api/ws` one-click preset chips, upgrade-safe `platform_laravel_allowed_types` migration, and updated End-User Voice Relay guide. See [changelog](CHANGELOG.md).
+
+> Previous release **1.8.0**, 2026-12-12. Multi-OpenSSL Manager (per-account and per-PHP-version selection in Admin & Enduser panels), dynamic `openssl_php_versions` scoping (default `php85`), side-by-side Modern `libcurl 8.x` builder (`core/build-curl.sh`) linked against OpenSSL 3.5+, one-click dynamic TLS Client Tools (`curl-impersonate`) installer/uninstaller, and complete OpenSSL/FPM cleanup on plugin deactivation/uninstall. See [changelog](CHANGELOG.md).
 
 > Previous release **1.7.0**, 2026-12-11. WebSocket Relay (customer self-service Apache proxy routes for Laravel Reverb, Socket.IO and other WebSocket apps on their own domain and ports, configtest-gated graceful reload with rollback), TLS client tools governance (curl-impersonate / Go utls, group + ACL, off by default), PHP 8.5 + OpenSSL 3.5 readiness check, and Customer Feature Switches (admin allows, customer switches on) with full Bangla customer UI. See [changelog](CHANGELOG.md).
 
@@ -152,7 +154,7 @@ uniselv-resource-manager/
 │   ├── extra_features.py           # WebSocket Relay, TLS client tools, PHP 8.5 readiness
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.8.0`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.8.1`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -172,7 +174,7 @@ uniselv-resource-manager/
 │   │   └── i18n-bn.js              # Bangla translation layer
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.8.0.zip        # Release archive for v1.8.0
+├── uniselv-resman-1.8.1.zip        # Release archive for v1.8.1
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design

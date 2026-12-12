@@ -71,12 +71,13 @@ _PLATFORM_SELFTEST_LOCK = threading.Lock()
 _CRON_LOCK = threading.Lock()
 _REVERB_LOCK = threading.Lock()
 
-SERVICE_TYPES = ('queue', 'horizon', 'reverb', 'scheduler')
+SERVICE_TYPES = ('queue', 'horizon', 'reverb', 'scheduler', 'voice_relay')
 PLATFORM_PERMISSION_KEYS = (
     'platform_laravel_queue',
     'platform_laravel_horizon',
     'platform_laravel_reverb',
     'platform_laravel_scheduler',
+    'platform_laravel_voice_relay',
     'platform_supervisor',
     'platform_chrome',
     'platform_warp',
@@ -88,6 +89,7 @@ PLATFORM_PERMISSION_DEFAULTS = {
     'platform_laravel_horizon': True,
     'platform_laravel_reverb': True,
     'platform_laravel_scheduler': True,
+    'platform_laravel_voice_relay': True,
     'platform_supervisor': False,
     'platform_chrome': False,
     'platform_warp': False,
@@ -103,7 +105,7 @@ PYTHON_RUNTIME_NAMES = {'uvicorn', 'gunicorn', 'celery', 'daphne', 'hypercorn', 
 
 DEFAULT_PLATFORM_SETTINGS = {
     'platform_laravel_services_enabled': '1',
-    'platform_laravel_allowed_types': 'queue,horizon,reverb,scheduler',
+    'platform_laravel_allowed_types': 'queue,horizon,reverb,scheduler,voice_relay',
     'platform_supervisor_enabled': '1',
     'platform_redis_acl_enabled': '1',
     'platform_log_watchdog_enabled': '1',
@@ -157,6 +159,9 @@ def load_platform_settings(db_path: str) -> Dict[str, str]:
         for k, v in rows:
             if v is not None:
                 merged[str(k)] = str(v)
+        # Auto-upgrade legacy pre-voice_relay default without overriding explicit custom admin restrictions
+        if merged.get('platform_laravel_allowed_types', '').strip() == 'queue,horizon,reverb,scheduler':
+            merged['platform_laravel_allowed_types'] = 'queue,horizon,reverb,scheduler,voice_relay'
     except Exception:
         pass
     finally:
@@ -440,7 +445,7 @@ def get_laravel_stack_readiness(db_path: str) -> Dict[str, Any]:
     """Check server readiness and global activation state for Supervisor, Queue, Horizon, Reverb, and Scheduler."""
     settings = load_platform_settings(db_path)
     globally_on = str(settings.get('platform_laravel_services_enabled', '1')) != '0'
-    allowed = set(parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler')))
+    allowed = set(parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler,voice_relay')))
     sup_global = str(settings.get('platform_supervisor_enabled', '1')) != '0'
     sup = get_supervisor_status()
 
@@ -837,6 +842,7 @@ def ensure_account_port_allocation(collector: Any, db_path: str, username: str) 
         'horizon_metrics_port': base_port + 2,
         'node_port': base_port + 3,
         'python_port': base_port + 4,
+        'voice_relay_port': base_port + 5,
     }
     ports_meta = {
         'username': username,
@@ -849,6 +855,7 @@ def ensure_account_port_allocation(collector: Any, db_path: str, username: str) 
         'horizon_metrics_port': ports['horizon_metrics_port'],
         'node_port': ports['node_port'],
         'python_port': ports['python_port'],
+        'voice_relay_port': ports['voice_relay_port'],
         'redis_prefix': f'{username}:',
         'horizon_prefix': f'{username}:horizon:',
     }
@@ -1988,7 +1995,7 @@ def enforce_platform_permissions(collector: Any, db_path: str, target_user: Opti
         except Exception:
             pass
     globally_on = settings.get('platform_laravel_services_enabled', '1') != '0'
-    allowed_types = set(parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler')))
+    allowed_types = set(parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler,voice_relay')))
     sup_on = (settings.get('platform_supervisor_enabled', '1') != '0') and get_supervisor_status().get('runtime_active', False)
 
     conn = sqlite3.connect(db_path)
@@ -2065,7 +2072,7 @@ def compute_laravel_service_budget(collector: Any, username: str, db_path: str) 
     mem_mib = max(128, mem_bytes // (1024 * 1024))
     global_cap = max(1, min(16, int(settings.get('platform_laravel_max_workers_cap', '4') or 4)))
     services_enabled = str(settings.get('platform_laravel_services_enabled', '1')) != '0'
-    allowed_types = parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler'))
+    allowed_types = parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler,voice_relay'))
     sup_enabled_global = str(settings.get('platform_supervisor_enabled', '1')) != '0'
     sup_status = get_supervisor_status()
     user_perms = get_user_platform_permissions(db_path, username)
@@ -2145,6 +2152,8 @@ def _build_laravel_exec_command(service_type: str, php_bin: str, queues: str, wo
         return f'{php_bin} artisan horizon'
     if service_type == 'reverb':
         return f'{php_bin} artisan reverb:start --host=127.0.0.1 --port={port}'
+    if service_type == 'voice_relay':
+        return f'{php_bin} artisan claude:voice-relay-serve --host=127.0.0.1 --port={port}'
     if service_type == 'scheduler':
         return f'{php_bin} artisan schedule:work'
     # queue worker (if multiple workers requested, spawn supervised worker processes inside the same unit or 1 worker directly)
@@ -2441,14 +2450,21 @@ def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, p
         return {'success': False, 'error': f'PHP binary not found at {php_bin}'}
 
     workers = max(1, min(budget['max_queue_workers'], int(params.get('workers') or 1)))
-    if svc_type in ('horizon', 'reverb', 'scheduler'):
+    if svc_type in ('horizon', 'reverb', 'scheduler', 'voice_relay'):
         workers = 1
     mem_mb = max(128, min(budget['max_worker_memory_mb'], int(params.get('max_memory_mb') or budget['max_worker_memory_mb'])))
     queues = re.sub(r'[^a-zA-Z0-9_,:-]', '', str(params.get('queues') or 'default')) or 'default'
     enable_now = str(params.get('enabled', '1')) not in ('0', 'false', 'False')
 
     alloc = ensure_account_port_allocation(collector, db_path, username)
-    port = alloc['ports']['reverb_port'] if svc_type == 'reverb' else 0
+    if svc_type == 'reverb':
+        port = alloc['ports']['reverb_port']
+    elif svc_type == 'voice_relay':
+        req_port = int(params.get('port') or 0)
+        base_p = int(alloc.get('base_port') or 0)
+        port = req_port if (base_p and base_p <= req_port <= base_p + 9) else int(alloc['ports'].get('voice_relay_port') or (base_p + 5))
+    else:
+        port = 0
 
     rel_tag = _slugify(str(safe_path.name), 'app')
     slug = _slugify(params.get('service_slug') or f'{svc_type}-{rel_tag}', svc_type)
@@ -2631,7 +2647,7 @@ def control_laravel_service(db_path: str, actor: str, username: str, service_id:
         if not is_admin and op in ('start', 'restart', 'enable'):
             settings = load_platform_settings(db_path)
             perms = get_user_platform_permissions(db_path, svc['username'])
-            allowed_types = set(parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler')))
+            allowed_types = set(parse_allowed_laravel_types(settings.get('platform_laravel_allowed_types', 'queue,horizon,reverb,scheduler,voice_relay')))
             if settings.get('platform_laravel_services_enabled', '1') == '0' or svc['service_type'] not in allowed_types or not perms.get(f"platform_laravel_{svc['service_type']}", True):
                 return {'success': False, 'error': f"Laravel {svc['service_type'].title()} is disabled by your administrator"}
 
