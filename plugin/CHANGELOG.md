@@ -1,3 +1,31 @@
+## 1.9.2 — 2026-12-13
+
+- **Plan-weighted PHP worker sharing.** When several sites are busy at once, shared PHP workers are now split in proportion to each account's plan instead of equally. Every busy site keeps at least one worker, and a site with open streaming responses keeps one extra (`iso_stream_reserve_workers`). Quiet sites still lend their share to busy ones. Set `iso_share_mode` to `equal` to restore the previous behaviour.
+- **Live shrink with no restart.** When a site has to give workers back, the gateway now lowers its limit in place and releases the memory reservation as running requests finish. PHP-FPM is no longer drained and restarted, so OPcache stays warm. A site keeps workers it just grew into for `iso_regrant_hold_sec` (30 s) before a busy, already running neighbour can take them back. Cold, waiting sites are never kept waiting by this hold. Older sites without the live relay still restart, but the gateway now pauses dispatch for at most `iso_regrant_drain_sec` (5 s) instead of `timeout / 20`, which reached 163 s with a 3600 s PHP timeout.
+- **Deploys reach busy sites without cutting requests.** A PHP gateway used to keep its old code until it was idle long enough to retire, which a busy site never is. It now notices when `webuzo-isolation.py` is replaced, checks that the new file compiles, and retires at the first moment with nothing in flight or queued. The kept listening socket holds new connections for the gateway systemd starts on the new code. A file that does not compile is reported once (`code_upgrade_blocked`) and the running gateway stays.
+- **The agent uses about a third less CPU.** The minute-by-minute runtime check no longer starts the same processes every time: PHP setting values and the OpenSwoole matrix are probed again only when a PHP binary or one of its INI files changes, the gateway journal is read incrementally instead of re-reading the last hour, a passing `httpd -t` is reused while httpd is unchanged, and one `systemctl` call answers all three runtime units of a PHP version. The 5-minute TLS-tool permission sync reads each file's ACL directly and runs `setfacl`/`chgrp` only for entries that differ (it used to run one `setfacl` per account per tool file, about 1,500 processes each time).
+- **Visitor disconnects are no longer reported as PHP failures.** When Apache drops a connection (the visitor left, or Apache's own timeout fired) the gateway now logs `client_closed`, which the capacity diagnostics do not count. Genuine relay errors keep `relay_io_error` and now say which side failed (`side: backend` or `client`). The capacity diagnostics also cover the whole last hour of gateway events; before, a 2,000-line sample of the shared journal often covered only part of it.
+- **Weekly log rotation no longer fails.** logrotate runs its `postrotate` scripts with a read-only `/etc` (`ProtectSystem=full`), so `/etc/init.d/php-fpmXX reload` for an isolated PHP version stopped half-way and marked `logrotate.service` failed. The reload is now handed to the version's `php-fpmXX.service` unit, which runs the same graceful reload outside the sandbox.
+- **Correct request time limits.** The relay budget passed in the unit arguments is no longer reduced a second time (a 120 s pool had become 108 s). Time spent waiting in the queue (`iso_queue_wait_sec`) no longer shortens a request's own run time.
+- **Streaming responses.** Server-Sent Events, `application/connect+*`, gRPC, NDJSON and `X-Accel-Buffering: no` responses are recognised. At the time limit a stream is closed cleanly instead of being cut mid-record. A backend that never answered now gets a 504 page instead of an empty reply.
+- **Every customer service counts against its plan, and the panel now shows where usage goes:**
+  - Supervisor programs, self-tests (Chrome, WARP, TLS client) and panel helpers (artisan check, log trim) now start directly inside the account's plan slice. Privileges are dropped with `setpriv --init-groups`, so the account never inherits root's supplementary groups.
+  - The native guard places stray account processes (for example cron jobs) within 2 s instead of 5 s.
+  - The native guard now removes D-Bus / AT-SPI helpers that ended Chrome sessions left behind, once they are over an hour old and no browser or user manager of that account is running. Helpers whose binary was upgraded since they started are recognised too.
+  - The shared Cloudflare WARP proxy gets a per-account simultaneous connection cap (`warp_max_conns_per_account`, default 64). A changed cap is detected as drift and re-applied.
+  - New **Usage by service** card in Enduser → Usage and Admin → Account Usage. It shows current CPU, RAM and processes per service: website PHP, request gateway, queue workers, scheduler, realtime relays, Supervisor, Chrome, browser helpers, cron, terminal, Node.js, Python and PHP CLI. Each service is shown as a share of the plan's CPU and RAM limits, along with the account's WARP traffic.
+- **TLS client tools installer.**
+  - Downloads are HTTPS-only and size-capped.
+  - A download is verified against a pinned SHA-256 (new field) or a checksum published with the GitHub release; a mismatch changes nothing.
+  - The new version is staged and swapped in atomically, and the previous version is restored if the swap fails.
+  - Links owned by other packages in `/usr/local/bin` are never replaced, and uninstall removes `/opt/curl-impersonate` only when the plugin installed it.
+- **Tests and line endings.**
+  - The test suite refuses to run as root.
+  - System paths of the agent modules are redirected into a temporary sandbox, and tests that genuinely need root are skipped on Linux.
+  - The suite passes on Linux as an unprivileged user and on Windows.
+  - New `test_php_syntax.py` lints the panel pages with the panel's PHP and the Laravel probe with PHP 8, so a quoting mistake in inline HTML cannot take the panel down.
+  - Added `.gitattributes` so deployed files keep LF line endings.
+
 ## 1.9.1 — 2026-12-13
 
 - Added configurable restore drills for MariaDB-compatible SQL and compressed SQL backups. The restore runs under the hosting account in an isolated, network-disabled MariaDB instance and verifies the required tables.

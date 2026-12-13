@@ -13,6 +13,7 @@ import tempfile
 import re
 import stat
 import subprocess
+import threading
 import time
 import fcntl
 
@@ -31,7 +32,18 @@ SYNC_BINARIES = ('php', 'php-cgi', 'phar', 'phar.phar', 'phpize', 'php-config')
 SCAN_SECONDS = 60
 MAX_SCAN_FILES = 10000
 MAX_EXCEPTIONS = 500
-MAX_JOURNAL_ROWS = 2000
+MAX_JOURNAL_ROWS = 20000
+# Gateways and FPM admission run as /usr/bin/python3, so the journal tags their
+# events with this identifier (an indexed match: no full-journal scan).
+GATEWAY_IDENTIFIER = 'python3'
+GATEWAY_FAILURES = ('queue_deadline', 'queue_full', 'backend_unavailable', 'request_deadline', 'relay_io_error',
+                    'host_reserve', 'shared_php_budget', 'account_memory', 'active_pool_limit', 'account_limits')
+# Probe results stay valid while the PHP binary and every INI file it loads are
+# unchanged; the TTL is only a safety net.
+PHP_VALUES_TTL = 900
+_php_values_cache = {}
+_journal_lock = threading.Lock()
+_journal_state = {'cursor': None, 'rows': []}
 
 
 def detect_webuzo_default_php(universal_path=UNIVERSAL_PHP, apps_dir=APPS):
@@ -203,10 +215,13 @@ TRANSITION_STATES = ('activating', 'deactivating', 'reloading', 'refreshing')
 
 
 def runtime_states(version):
-    _, mgr = command(['systemctl', 'is-active', 'wpiso-manager-'+version+'.service'])
-    _, health = command(['systemctl', 'is-active', 'wpiso-health-'+version+'.service'])
-    _, native_bridge = command(['systemctl', 'is-active', 'php-fpm'+version[3:]+'.service'])
-    return mgr, health, native_bridge
+    units = ['wpiso-manager-'+version+'.service', 'wpiso-health-'+version+'.service', 'php-fpm'+version[3:]+'.service']
+    # One systemctl call answers all three (one state per line, in order).
+    _, text = command(['systemctl', 'is-active'] + units)
+    states = text.splitlines()
+    if len(states) == len(units):
+        return tuple(states)
+    return tuple(command(['systemctl', 'is-active', unit])[1] for unit in units)
 
 
 def _settle_timeout(default=150):
@@ -253,7 +268,33 @@ def module(name, path):
     return obj
 
 
+def ini_signature(version):
+    """Size and mtime of the PHP binary and of every INI file it loads."""
+    base = APPS/version
+    items = []
+    for path in [base/'bin/php', base/'etc/php.ini'] + sorted((base/'etc/php.d').glob('*.ini')):
+        try:
+            info = path.stat()
+            items.append((str(path), info.st_size, info.st_mtime_ns))
+        except OSError:
+            items.append((str(path), None, None))
+    return tuple(items)
+
+
 def php_values(version, keys):
+    # A PHP process per version per scan cost ~0.35 s CPU a minute for values
+    # that only change when an INI file (or the binary) changes.
+    key = (version, tuple(keys))
+    signature = ini_signature(version)
+    hit = _php_values_cache.get(key)
+    if hit and hit[0] == signature and time.monotonic() - hit[1] < PHP_VALUES_TTL:
+        return dict(hit[2])
+    values = query_php_values(version, keys)
+    _php_values_cache[key] = (signature, time.monotonic(), dict(values))
+    return values
+
+
+def query_php_values(version, keys):
     # Only requested INI names, never phpinfo/environment/session/config contents.
     script = '$out=[];$saved=[];foreach(array_merge([php_ini_loaded_file()],array_filter(array_map("trim",explode(",",php_ini_scanned_files())))) as $file){$v=parse_ini_file($file,false,INI_SCANNER_RAW);if(is_array($v))$saved=array_merge($saved,$v);}foreach(' + json.dumps(keys) + ' as $k){$out[$k]=in_array($k,["max_execution_time","max_input_time"])?($saved[$k]??null):get_cfg_var($k);}echo json_encode($out);'
     rc, out = command([str(APPS/version/'bin/php'), '-c', str(APPS/version/'etc/php.ini'), '-r', script])
@@ -367,28 +408,59 @@ def lifecycle_status():
             'history': rows, 'guidance': 'Recovery restores the recorded pre-operation state. Conflicting staging files or missing installation paths require SSH review; do not delete the journal.'}
 
 
-def diagnostics():
-    # Expanding systemd unit globs can scan the entire journal before applying -n.
-    # Bound the shared tail first, then allowlist capacity records below.
-    unavailable = ''
-    try:
-        rc, text = command(['journalctl', '--since=-1h', '--no-pager', '-o', 'cat', '-n', str(MAX_JOURNAL_ROWS)])
-        if rc: unavailable = 'Journal command failed; capacity event coverage is unavailable.'
-    except (subprocess.TimeoutExpired, OSError):
-        rc, text = 1, ''
-        unavailable = 'Journal read timed out or was unavailable; capacity event coverage is unavailable.'
-    counts, buckets, recent = collections.Counter(), {}, []
+def read_gateway_journal(cursor):
+    """New gateway journal lines after `cursor` (the last hour when None), plus the next cursor."""
+    args = ['journalctl', 'SYSLOG_IDENTIFIER=' + GATEWAY_IDENTIFIER, '--no-pager', '-o', 'cat', '--show-cursor',
+            '-n', str(MAX_JOURNAL_ROWS)]
+    rc, text = command(args + (['--after-cursor=' + cursor] if cursor else ['--since=-1h']))
+    lines, next_cursor = [], cursor
     for line in text.splitlines():
+        if line.startswith('-- cursor: '):
+            next_cursor = line[len('-- cursor: '):].strip()
+        else:
+            lines.append(line)
+    return rc, lines, next_cursor
+
+
+def diagnostics():
+    # The gateway identifier is an indexed journal match, and after the first
+    # read only the lines written since the last scan are fetched (the full
+    # one-hour read cost ~0.5 s CPU on every scan).
+    unavailable = ''
+    with _journal_lock:
+        state = _journal_state
         try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if d.get('event') not in ('php_proxy', 'php_admission'):
-            continue
+            rc, lines, cursor = read_gateway_journal(state['cursor'])
+            if rc and state['cursor']:
+                # Rotated or vacuumed journal: the cursor is gone, start over.
+                state.update(cursor=None, rows=[])
+                rc, lines, cursor = read_gateway_journal(None)
+            if rc:
+                unavailable = 'Journal command failed; capacity event coverage is unavailable.'
+                state.update(cursor=None, rows=[])
+        except (subprocess.TimeoutExpired, OSError):
+            rc, lines, cursor = 1, [], None
+            unavailable = 'Journal read timed out or was unavailable; capacity event coverage is unavailable.'
+            state.update(cursor=None, rows=[])
+        now = time.time()
+        for line in lines:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get('event') not in ('php_proxy', 'php_admission'):
+                continue
+            if d.get('reason') not in GATEWAY_FAILURES:
+                continue
+            at = d.get('at')
+            state['rows'].append((at if isinstance(at, (int, float)) else now, d))
+        if not rc:
+            state['cursor'] = cursor
+        state['rows'] = [row for row in state['rows'] if now - row[0] <= 3600][-MAX_JOURNAL_ROWS:]
+        events = [d for _, d in state['rows']]
+    counts, buckets, recent = collections.Counter(), {}, []
+    for d in events:
         reason = d.get('reason')
-        if reason not in ('queue_deadline', 'queue_full', 'backend_unavailable', 'request_deadline', 'relay_io_error',
-                          'host_reserve', 'shared_php_budget', 'account_memory', 'active_pool_limit', 'account_limits'):
-            continue
         counts[reason] += 1
         at = d.get('at')
         if isinstance(at, (int, float)):
@@ -398,7 +470,7 @@ def diagnostics():
     return {'available': rc == 0, 'windowSeconds': 3600, 'maxJournalRows': MAX_JOURNAL_ROWS,
             'counts': dict(counts), 'minuteBuckets': buckets, 'recent': recent[-30:],
             'error': unavailable,
-            'scope': (unavailable+' ' if unavailable else '')+'Bounded last-'+str(MAX_JOURNAL_ROWS)+' all-service journal sample within one hour. Admission attempts and proxy failures are separate events, not unique failed visitors. Empty counts do not prove no overload; unrelated traffic, journal retention/rate limiting and unavailable reads can omit events.'}
+            'scope': (unavailable+' ' if unavailable else '')+'PHP gateway and admission events from the last hour of the journal (identifier '+GATEWAY_IDENTIFIER+', at most '+str(MAX_JOURNAL_ROWS)+' rows per read). Visitors who closed the connection themselves are logged as client_closed and not counted. Admission attempts and proxy failures are separate events, not unique failed visitors. Empty counts do not prove no overload; unrelated traffic, journal retention/rate limiting and unavailable reads can omit events.'}
 
 
 def fpm_preflight(version, has_pools):

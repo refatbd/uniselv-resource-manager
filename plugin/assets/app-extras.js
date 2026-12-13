@@ -209,6 +209,21 @@ Object.assign(UniselvResMan, {
             placeholder: `Auto-detect latest Linux ${arch} release (or paste custom .tar.gz / binary URL)`
         });
         srcRow.append(mk('span', { class: 'uniselv-x-note', style: 'margin:0;white-space:nowrap' }, 'Source URL (optional):'), srcInp);
+        const shaRow = mk('div', { class: 'uniselv-x-row', style: 'margin:4px 0' });
+        const shaInp = mk('input', {
+            type: 'text',
+            class: 'form-input',
+            style: 'flex:1;min-width:240px;font-family:monospace',
+            value: d.pinned_sha256 || '',
+            maxlength: '71',
+            spellcheck: 'false',
+            placeholder: 'SHA-256 of the download (optional; verifies the file before anything changes)'
+        });
+        shaRow.append(mk('span', { class: 'uniselv-x-note', style: 'margin:0;white-space:nowrap' }, 'Pinned SHA-256:'), shaInp);
+        const checksumNote = installed ? mk('p', { class: 'uniselv-x-note' + (d.checksum && d.checksum !== 'unverified' ? '' : ' bad') },
+            d.checksum && d.checksum !== 'unverified'
+                ? `Installed download verified (${d.checksum}). SHA-256: ${d.installed_sha256 || '-'}`
+                : `Installed download was not verified against a published or pinned checksum. SHA-256: ${d.installed_sha256 || 'unknown'}`) : null;
 
         const installBtn = this._xBtn(installed ? 'Reinstall / Update' : 'Install', 'btn-primary', async (b) => {
             const customUrl = srcInp.value.trim();
@@ -216,7 +231,9 @@ Object.assign(UniselvResMan, {
                 ? `Download and install TLS client tools from:\n${customUrl}\n\nBinaries will be placed under /opt/curl-impersonate and linked in /usr/local/bin.`
                 : `Auto-resolve and install the latest Linux ${arch} curl-impersonate release from GitHub into /opt/curl-impersonate?`;
             if (!await UniselvModal.ask(msg, { title: installed ? 'Update TLS client tools' : 'Install TLS client tools', confirmText: installed ? 'Update' : 'Install' })) return;
-            const r = await this._xCall('install_tlsclient_tools', { source_url: customUrl }, b, 'Installing...');
+            const sha = shaInp.value.trim();
+            if (sha && !/^(sha256:)?[0-9a-fA-F]{64}$/.test(sha)) { UniselvNotify.error('SHA-256 must be 64 hexadecimal characters.'); return; }
+            const r = await this._xCall('install_tlsclient_tools', { source_url: customUrl, sha256: sha }, b, 'Installing...');
             if (r) {
                 UniselvNotify.success(r.message || 'TLS client tools installed.');
                 this.loadAdminExtras();
@@ -251,7 +268,8 @@ Object.assign(UniselvResMan, {
                 if (r) UniselvNotify.success(`Permissions synced for ${(r.binaries || []).length} file(s).`);
             })
         );
-        card.append(srcRow);
+        card.append(srcRow, shaRow);
+        if (checksumNote) card.append(checksumNote);
         card.append(mk('p', { class: 'uniselv-x-note' }, 'Shared IP: these tools copy a browser\'s TLS fingerprint. Misuse (aggressive scraping, getting around site protections) can get the server IP blocked for every customer. Allow only accounts you trust.'));
         const bins = d.binaries || [];
         card.append(mk('h6', { class: 'uniselv-x-h6' }, `Tools found (${bins.length})`));

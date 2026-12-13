@@ -183,7 +183,107 @@ Object.assign(UniselvResMan, {
     refreshCurrentUsage: function() {
         const tf = document.getElementById('uniselv-usage-timeframe')?.value || 'today';
         this.loadCurrentUsage(tf);
+        this.loadServiceUsage('enduser');
         this.loadLiveProcesses();
+    },
+
+    // ==================== USAGE BY SERVICE (plan breakdown) ====================
+    loadServiceUsage: function(role) {
+        const admin = role === 'admin';
+        const box = document.getElementById(admin ? 'admin-service-usage' : 'uniselv-service-usage');
+        if (!box) return;
+        const target = admin ? (this.selectedAdminUser || document.getElementById('admin-user-selector')?.value || '') : this.currentUser;
+        if (admin && !target) return;
+        box.setAttribute('aria-busy', 'true');
+        const done = (err, res) => {
+            box.removeAttribute('aria-busy');
+            if (err || !res || res.error || res.success === false) {
+                box.textContent = '';
+                const p = document.createElement('p');
+                p.className = 'uniselv-svc-usage-note bad';
+                p.textContent = 'Usage by service is not available: ' + (err || (res && res.error) || 'unknown error');
+                box.append(p);
+                return;
+            }
+            this.renderServiceUsage(box, res);
+        };
+        if (admin && this.latestRead) this.latestRead('admin-service-usage', 'service_usage', { username: target }, done);
+        else this.callApi('service_usage', { username: target }, done);
+    },
+
+    renderServiceUsage: function(box, res) {
+        const el = (tag, attrs, text) => {
+            const n = document.createElement(tag);
+            Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v));
+            if (text !== undefined && text !== null) n.textContent = String(text);
+            return n;
+        };
+        const mib = v => (v >= 1024 ? (v / 1024).toFixed(2) + ' GB' : Math.round(v) + ' MB');
+        const pct = v => (v === null || v === undefined) ? '' : (v < 0.1 && v > 0 ? '<0.1' : (Math.round(v * 10) / 10)) + '%';
+        const bar = (value, title) => {
+            const wrap = el('div', { class: 'uniselv-svc-bar', title: title || '' });
+            const fill = el('span', {});
+            const v = Math.max(0, Math.min(100, Number(value) || 0));
+            fill.style.width = v + '%';
+            if (v >= 85) fill.className = 'hot'; else if (v >= 60) fill.className = 'warm';
+            wrap.append(fill);
+            return wrap;
+        };
+        const lim = res.limits || {};
+        const tot = res.totals || {};
+        box.textContent = '';
+
+        const head = el('div', { class: 'uniselv-svc-usage-totals' });
+        const tile = (label, value, sub, share) => {
+            const t = el('div', { class: 'uniselv-svc-tile' });
+            t.append(el('span', { class: 'k' }, label), el('strong', {}, value), el('span', { class: 's' }, sub));
+            if (share !== null && share !== undefined) t.append(bar(share, pct(share) + ' of plan'));
+            return t;
+        };
+        head.append(
+            tile('CPU now', (tot.cpu_percent || 0) + '%', lim.cpu_cores ? `Plan: ${lim.cpu_cores} CPU core(s) = ${Math.round(lim.cpu_cores * 100)}%` : 'Plan: no CPU cap', tot.cpu_plan_percent),
+            tile('RAM now', mib(tot.mem_mib || 0), lim.mem_max_bytes ? `Plan: ${mib(lim.mem_max_bytes / 1048576)}` : 'Plan: no RAM cap', tot.mem_plan_percent),
+            tile('Tasks', String(tot.processes || 0), lim.pids_max ? `Plan: ${lim.pids_max} (processes + threads)` : 'Plan: no task cap', lim.pids_max ? (tot.processes || 0) / lim.pids_max * 100 : null)
+        );
+        box.append(head);
+
+        const rows = res.services || [];
+        if (!rows.length) {
+            box.append(el('p', { class: 'uniselv-svc-usage-note' }, 'Nothing is running for this account right now.'));
+        } else {
+            const wrap = el('div', { class: 'uniselv-table-wrap' });
+            const table = el('table', { class: 'uniselv-table uniselv-svc-table' });
+            const thead = el('thead', {});
+            const hr = el('tr', {});
+            ['Service', 'CPU', 'Share of plan CPU', 'RAM', 'Share of plan RAM', 'Tasks'].forEach((h, i) => hr.append(el('th', i ? { style: 'text-align:right' } : {}, h)));
+            thead.append(hr);
+            const tbody = el('tbody', {});
+            rows.forEach(r => {
+                const tr = el('tr', {});
+                const name = el('td', {});
+                name.append(el('strong', {}, r.label));
+                const sub = (r.details || []).filter(Boolean).join(', ');
+                name.append(el('div', { class: 'uniselv-svc-desc' }, r.description + (sub ? ' (' + sub + ')' : '')));
+                const cpuShare = el('td', { style: 'text-align:right' });
+                if (r.cpu_plan_percent !== null && r.cpu_plan_percent !== undefined) cpuShare.append(bar(r.cpu_plan_percent), el('small', {}, pct(r.cpu_plan_percent)));
+                const memShare = el('td', { style: 'text-align:right' });
+                if (r.mem_plan_percent !== null && r.mem_plan_percent !== undefined) memShare.append(bar(r.mem_plan_percent), el('small', {}, pct(r.mem_plan_percent)));
+                tr.append(name, el('td', { style: 'text-align:right;font-weight:700' }, (r.cpu_percent || 0) + '%'), cpuShare,
+                    el('td', { style: 'text-align:right;font-weight:600' }, mib(r.mem_mib || 0)), memShare,
+                    el('td', { style: 'text-align:right' }, String(r.processes || 0)));
+                tbody.append(tr);
+            });
+            table.append(thead, tbody);
+            wrap.append(table);
+            box.append(wrap);
+        }
+        (res.shared || []).forEach(s => {
+            const gb = (s.bytes_sent || 0) / 1073741824;
+            box.append(el('p', { class: 'uniselv-svc-usage-note' },
+                `${s.label}: ${gb >= 1 ? gb.toFixed(2) + ' GB' : Math.round((s.bytes_sent || 0) / 1048576) + ' MB'} sent over ${s.connections || 0} connection(s). ${s.description}`));
+        });
+        box.append(el('p', { class: 'uniselv-svc-usage-note' }, res.note || ''));
+        box.append(el('p', { class: 'uniselv-svc-usage-note muted' }, 'CPU 100% = one full CPU core, measured over the last refresh. RAM includes file cache that the system reclaims first. Tasks = processes and their threads, the unit of the plan\'s process limit.'));
     },
 
     loadLiveProcesses: function() {
@@ -422,6 +522,7 @@ Object.assign(UniselvResMan, {
 
         if (subtab === 'usage') {
             this.loadAdminUserUsage();
+            this.loadServiceUsage('admin');
             this.loadAdminUserProcesses();
         } else if (subtab === 'snapshots') {
             this.loadAdminSnapshotsIndex();
@@ -444,6 +545,7 @@ Object.assign(UniselvResMan, {
     refreshAdminUserUsage: function() {
         const tf = document.getElementById('admin-usage-timeframe')?.value || 'today';
         this.loadAdminUserUsage(tf);
+        this.loadServiceUsage('admin');
         this.loadAdminUserProcesses();
     },
 

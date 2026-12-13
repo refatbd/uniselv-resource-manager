@@ -1,11 +1,13 @@
 """Regression: native reload preserves routing and gracefully reloads PHP masters."""
+import _resman_test_support  # noqa: F401  (refuses to run as root)
 import ast,contextlib,pathlib,types,unittest,re
 
 class NativeReloadTests(unittest.TestCase):
  def setUp(self):
   self.calls=[];self.reconciles=[];self.signals=[];self.active={'wpiso-manager-php84.service','wpiso-fpm-php84-alice.service','wpiso-health-php84.service'};self.signal_failure=False
   tree=ast.parse((pathlib.Path(__file__).parent/'core/webuzo-isolation.py').read_text(encoding='utf-8'))
-  self.ns={'sys':types.SimpleNamespace(exit=lambda c:None),'is_managed':lambda v:True,'assert_launcher':lambda v:None,'reconcile':lambda v,restart:self.reconciles.append((v,restart))or 2,'execute':self.execute,'manifest':lambda v:{'pools':[{'user':'alice'},{'user':'idle'}]},'names':lambda v,u:('wpiso-fpm-'+v+'-'+u+'.service','proxy','socket'),'lock':lambda v:contextlib.nullcontext()}
+  self.read_only=False;self.in_bridge=False
+  self.ns={'config_read_only':lambda:self.read_only,'running_in_unit':lambda name:self.in_bridge and name=='php-fpm84.service','sys':types.SimpleNamespace(exit=lambda c:None),'is_managed':lambda v:True,'assert_launcher':lambda v:None,'reconcile':lambda v,restart:self.reconciles.append((v,restart))or 2,'execute':self.execute,'manifest':lambda v:{'pools':[{'user':'alice'},{'user':'idle'}]},'names':lambda v,u:('wpiso-fpm-'+v+'-'+u+'.service','proxy','socket'),'lock':lambda v:contextlib.nullcontext()}
   exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef)and n.name in['action','graceful_reload','heal_launcher']],type_ignores=[]),'shipping-runtime','exec'),self.ns)
  def execute(self,args,check=True,**kw):
   self.calls.append(args)
@@ -14,6 +16,33 @@ class NativeReloadTests(unittest.TestCase):
    self.signals.append(args)
    return types.SimpleNamespace(returncode=1 if self.signal_failure else 0,stdout='')
   return types.SimpleNamespace(returncode=0,stdout='')
+ def test_sandboxed_reload_is_delegated_to_the_bridge_unit(self):
+  # logrotate (ProtectSystem=full) sees /etc read-only: systemd runs the reload instead.
+  self.read_only=True;self.ns['action']('php84','reload')
+  self.assertEqual(self.reconciles,[]);self.assertEqual(self.signals,[])
+  self.assertIn(['systemctl','reload','php-fpm84.service'],self.calls)
+ def test_bridge_unit_reload_runs_in_process_even_if_read_only(self):
+  self.read_only=True;self.in_bridge=True;self.ns['action']('php84','reload')
+  self.assertEqual(self.reconciles,[('php84',False)]);self.assertNotIn(['systemctl','reload','php-fpm84.service'],self.calls)
+ def test_failed_delegated_reload_is_reported(self):
+  self.read_only=True;real=self.execute
+  def failing(args,check=True,**kw):
+   if args[:2]==['systemctl','reload']:self.calls.append(args);return types.SimpleNamespace(returncode=1,stdout='',stderr='Job failed')
+   return real(args,check,**kw)
+  self.ns['execute']=failing
+  with self.assertRaises(RuntimeError):self.ns['action']('php84','reload')
+ def test_running_in_unit_reads_the_own_cgroup(self):
+  tree=ast.parse((pathlib.Path(__file__).parent/'core/webuzo-isolation.py').read_text(encoding='utf-8'))
+  ns={}
+  exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef)and n.name=='running_in_unit'],type_ignores=[]),'unit','exec'),ns)
+  import builtins,io
+  real=builtins.open
+  try:
+   builtins.open=lambda path,*a,**k:io.StringIO('0::/system.slice/php-fpm85.service\n') if path=='/proc/self/cgroup' else real(path,*a,**k)
+   self.assertTrue(ns['running_in_unit']('php-fpm85.service'));self.assertFalse(ns['running_in_unit']('php-fpm84.service'))
+  finally:builtins.open=real
+ def test_sandbox_never_changes_start_or_restart(self):
+  self.read_only=True;self.ns['action']('php84','restart');self.assertEqual(self.reconciles,[('php84',True)])
  def test_reload_never_forces_reconcile_restart(self):
   self.ns['action']('php84','reload');self.assertEqual(self.reconciles,[('php84',False)])
  def test_reload_signals_only_active_native_masters(self):

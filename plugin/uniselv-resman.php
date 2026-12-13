@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: UNISELV Resource Manager
-Version: 1.9.1
+Version: 1.9.2
 Description: Enterprise Resource Management, Cgroups v2 Isolation, Real-Time Monitoring & Telemetry for Webuzo.
 Author: Refat Rahman
 Author URI: https://refat.ovh
@@ -500,6 +500,7 @@ function uniselv_resman_admin() {
             'history' => 'get_enduser_history',
             'dashboard' => 'get_enduser_dashboard',
             'processes' => 'get_enduser_processes',
+            'service_usage' => 'get_enduser_service_usage',
             'stop_process' => 'stop_enduser_process',
             'golden_status' => 'get_golden_shield_status',
             'golden_enable' => 'enable_golden_shield',
@@ -650,14 +651,14 @@ function uniselv_resman_admin_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.8.0' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.9.2' . '">';
     echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/ui.css?v=' . filemtime(__DIR__ . '/assets/ui.css') . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
 window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.8.0' . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.9.2' . '"></script>';
     foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras', 'app-profiles'] as $uniselv_js) {
         echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
     }
@@ -1318,6 +1319,15 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
                     </table>
                 </div>
                 <div id="admin-usage-rollup-pagination" class="uniselv-pagination-wrap"></div>
+            </div>
+
+            <!-- Usage by service -->
+            <div class="uniselv-card mb-4" id="admin-service-usage-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h5 style="margin:0; font-weight:700; font-size:1.05rem; color: var(--uniselv-text-main);">Usage by service</h5>
+                    <button class="uniselv-cpanel-btn" onclick="UniselvResMan.loadServiceUsage(&#39;admin&#39;)" title="Refresh usage by service">Refresh</button>
+                </div>
+                <div id="admin-service-usage" aria-live="polite"><p class="uniselv-svc-usage-note">Select an account to see its usage by service.</p></div>
             </div>
 
             <!-- 4. Active Account Processes -->
@@ -2524,6 +2534,7 @@ function uniselv_resman_enduser() {
             'dashboard' => 'get_enduser_dashboard',
             'history' => 'get_enduser_history',
             'processes' => 'get_enduser_processes',
+            'service_usage' => 'get_enduser_service_usage',
             'stop_process' => 'stop_enduser_process',
             'snapshots' => 'get_enduser_snapshots',
             'snapshots_index' => 'get_snapshots_index',
@@ -2603,7 +2614,7 @@ function uniselv_resman_enduser_theme() {
     $panel_url = !empty($globals['panel_url']) ? rtrim($globals['panel_url'], '/') : '';
     $i18n_dict = uniselv_get_i18n_dict();
 
-    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.8.0' . '">';
+    echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/style.css?v=' . filemtime(__DIR__ . '/assets/style.css') . '-1.9.2' . '">';
     echo '<link rel="stylesheet" href="' . $panel_url . '/uniselv-resman/assets/ui.css?v=' . filemtime(__DIR__ . '/assets/ui.css') . '">';
     echo '<style>.uniselv-container { --uniselv-primary: ' . $brand_color . '; }</style>';
     echo '<script>
@@ -2611,7 +2622,7 @@ window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 window.UNISELV_PAGE = "enduser";
 </script>';
-    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.8.0' . '"></script>';
+    echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.9.2' . '"></script>';
     foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras', 'app-profiles'] as $uniselv_js) {
         echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
     }
@@ -3234,6 +3245,15 @@ window.UNISELV_PAGE = "enduser";
                 </table>
             </div>
             <div id="uniselv-usage-rollup-pagination" class="uniselv-pagination-wrap"></div>
+        </div>
+
+        <!-- Usage by service: everything below runs inside the plan -->
+        <div class="uniselv-card mb-4" id="uniselv-service-usage-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+                <h5 style="margin:0; font-weight:700; font-size:1.05rem; color: var(--uniselv-text-main);">Usage by service</h5>
+                <button class="uniselv-cpanel-btn" onclick="UniselvResMan.loadServiceUsage(&#39;enduser&#39;)" title="Refresh usage by service">Refresh</button>
+            </div>
+            <div id="uniselv-service-usage" aria-live="polite"><p class="uniselv-svc-usage-note">Loading usage by service...</p></div>
         </div>
 
         <!-- 4. Active Account Processes (cPanel Parity) -->

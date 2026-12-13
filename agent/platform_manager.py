@@ -56,6 +56,9 @@ APACHE_CONF_DIR = pathlib.Path('/var/webuzo-data/apache2/custom/domains')
 LEGACY_APACHE_CONF_DIR = pathlib.Path('/usr/local/apps/apache2/etc/conf.d')
 APACHECTL = pathlib.Path('/usr/local/apps/apache2/bin/apachectl')
 REDIS_ADMIN_FILE = pathlib.Path('/etc/uniselv-resman/redis-admin.json')
+GOLDEN_SHIELD_REDIS_POLICY = pathlib.Path('/etc/golden-shield/shared-redis-policy.json')
+GOLDEN_SHIELD_SCRIPT = pathlib.Path('/usr/local/sbin/golden-shield.py')
+HOME_ROOT = '/home/'
 REDIS_ACL_FILE = pathlib.Path('/usr/local/apps/redis/users.acl')
 REDIS_CONF_FILE = pathlib.Path('/usr/local/apps/redis/redis.conf')
 REDIS_BACKUP_ROOT = pathlib.Path('/usr/local/apps/backup')
@@ -187,7 +190,7 @@ def _record_audit(db_path: str, actor: str, action: str, target: str, details: D
 
 def _resolve_user_ids(username: str, fallback_uid: int = 0) -> Tuple[int, int, str]:
     """Return (uid, gid, home_dir) from passwd or safe fallback."""
-    home_default = f'/home/{username}'
+    home_default = f'{HOME_ROOT.rstrip("/")}/{username}'
     if pwd is not None:
         try:
             pw = pwd.getpwnam(username)
@@ -196,6 +199,54 @@ def _resolve_user_ids(username: str, fallback_uid: int = 0) -> Tuple[int, int, s
         except KeyError:
             pass
     return int(fallback_uid or 0), int(fallback_uid or 0), home_default
+
+
+SETPRIV_BIN = '/usr/bin/setpriv'
+ACCOUNT_SLICE_ROOT = '/sys/fs/cgroup/golden.slice'
+
+
+def account_slice_name(uid: int) -> str:
+    return f'golden-{int(uid)}.slice'
+
+
+def account_placement_available(uid: int) -> bool:
+    """True when commands for this account can start directly inside its plan slice."""
+    return (_is_posix_host() and int(uid or 0) > 0 and os.path.isdir(os.path.join(ACCOUNT_SLICE_ROOT, account_slice_name(uid)))
+            and os.path.isfile(SETPRIV_BIN) and bool(shutil.which('systemd-run')))
+
+
+def account_exec_argv(username: str, argv: List[str], uid: Optional[int] = None, gid: Optional[int] = None) -> List[str]:
+    """argv that runs *argv* as the hosting account, charged to its plan from the first instant.
+
+    systemd-run --scope puts the process in the account slice before it execs;
+    setpriv then drops to the account's uid/gid with *its own* supplementary
+    groups (systemd-run --scope --uid would keep root's groups) and a clean
+    environment. The command keeps its PID, stdio and working directory, so
+    callers, Supervisor and signal handling see the real program. Without
+    Golden Shield slices this falls back to runuser in the native boundary.
+    """
+    if uid is None or gid is None:
+        r_uid, r_gid, _ = _resolve_user_ids(username, int(uid or 0))
+        uid = r_uid if uid is None else uid
+        gid = r_gid if gid is None else gid
+    if account_placement_available(int(uid)):
+        return ['systemd-run', '--scope', '--quiet', '--collect', f'--slice={account_slice_name(uid)}',
+                '-p', 'MemorySwapMax=0', '--', SETPRIV_BIN, f'--reuid={int(uid)}', f'--regid={int(gid)}',
+                '--init-groups', '--reset-env', '--', *argv]
+    return ['/usr/sbin/runuser', '-u', username, '--', *argv]
+
+
+def account_unit_args(username: str, uid: int) -> List[str]:
+    """systemd-run service options that run a transient unit as the account inside its plan slice.
+
+    A service unit (not su -) opens no PAM session, so no per-user systemd or
+    D-Bus manager is left behind, and the unit's control group kills every
+    helper the command started when it ends.
+    """
+    args = ['--uid', username, '-p', 'KillMode=control-group', '-E', 'DBUS_SESSION_BUS_ADDRESS=disabled:']
+    if account_placement_available(uid):
+        args += ['--slice', account_slice_name(uid)]
+    return args
 
 
 def _safe_home_subpath(username: str, raw_path: str, home_override: Optional[str] = None) -> Optional[pathlib.Path]:
@@ -1085,7 +1136,7 @@ def reconcile_redis_health(db_path: str, *, restart_service: bool = True) -> Dic
                     'repaired_acl': False, 'repaired_conf': False, 'restarted_service': False}
 
         # Reconcile Golden Shield Shared Redis markers + aclfile if vendor upgrade wiped redis.conf
-        gs_policy = pathlib.Path('/etc/golden-shield/shared-redis-policy.json')
+        gs_policy = GOLDEN_SHIELD_REDIS_POLICY
         try:
             conf_text = conf_path.read_text(encoding='utf-8', errors='replace')
         except OSError as exc:
@@ -1112,7 +1163,7 @@ def reconcile_redis_health(db_path: str, *, restart_service: bool = True) -> Dic
 
         if gs_policy.is_file() and '# BEGIN Webuzo Planner Shared Redis' not in conf_text:
             try:
-                gs_script = pathlib.Path('/usr/local/sbin/golden-shield.py')
+                gs_script = GOLDEN_SHIELD_SCRIPT
                 if _is_posix_host() and gs_script.is_file():
                     r_gs = subprocess.run(['/usr/bin/python3', str(gs_script), 'heal-upgrades'], capture_output=True, text=True, timeout=30)
                     if r_gs.returncode == 0 and 'redis_conf_repaired' in (r_gs.stdout or ''):
@@ -1789,16 +1840,25 @@ def _render_supervisor_program_conf(uid: int, username: str, prog: Dict[str, Any
     slug = prog['slug']
     prog_name = f"uniselv-{int(uid)}-{slug}" if 'laravel-worker' in slug else f"uniselv-{int(uid)}-laravel-worker-{slug}"
     numprocs = int(prog.get('numprocs', 1) or 1)
+    command = str(prog['command']).replace('%', '%%')
+    run_as = [f'user={username}']
+    if account_placement_available(uid):
+        # supervisord is a shared root service: start each program straight in
+        # the account's plan slice (charged from the first instant, named in
+        # the usage breakdown) and drop privileges with setpriv.
+        _, gid, _ = _resolve_user_ids(username, uid)
+        command = ' '.join(account_exec_argv(username, [], uid=uid, gid=gid)) + ' ' + command
+        run_as = []
     lines = [
         f'[program:{prog_name}]',
         'process_name=%(program_name)s_%(process_num)02d' if numprocs > 1 else 'process_name=%(program_name)s',
         f"directory={prog['app_path']}",
-        f"command={prog['command']}",
+        f"command={command}",
         'autostart=true',
         'autorestart=true',
         'stopasgroup=true',
         'killasgroup=true',
-        f'user={username}',
+        *run_as,
         f'numprocs={numprocs}',
         'redirect_stderr=true',
         f"stdout_logfile={prog['stdout_logfile']}",
@@ -2771,7 +2831,7 @@ def control_laravel_service(db_path: str, actor: str, username: str, service_id:
             steps.append({'name': 'env_exists', 'label': 'Environment (.env) File Check', 'passed': has_env, 'detail': 'Found .env' if has_env else 'Missing .env — complete installer or create .env so workers can boot cleanly'})
             if os.path.isfile(svc['runtime_bin']):
                 r_art = subprocess.run(
-                    ['/usr/sbin/runuser', '-u', svc['username'], '--', svc['runtime_bin'], 'artisan', '--version'],
+                    account_exec_argv(svc['username'], [svc['runtime_bin'], 'artisan', '--version']),
                     cwd=str(app_p), capture_output=True, text=True, timeout=8,
                 )
                 steps.append({'name': 'artisan_exec', 'label': 'Artisan CLI Execution', 'passed': r_art.returncode == 0, 'detail': (r_art.stdout or r_art.stderr).strip()[:160]})
@@ -3709,8 +3769,8 @@ def truncate_app_log(db_path: str, actor: str, username: str, log_path: str, kee
                 after = len(tail)
         else:
             result = subprocess.run(
-                ['/usr/sbin/runuser', '-u', username, '--', '/usr/bin/python3', '-I',
-                 str(pathlib.Path(__file__).with_name('trim_log_worker.py')), str(home), relative.as_posix(), str(keep_lines)],
+                account_exec_argv(username, ['/usr/bin/python3', '-I',
+                 str(pathlib.Path(__file__).with_name('trim_log_worker.py')), str(home), relative.as_posix(), str(keep_lines)], uid=uid),
                 cwd='/', capture_output=True, text=True, timeout=10,
             )
             if result.returncode:
@@ -4446,8 +4506,8 @@ def run_user_chrome_test(username: str, db_path: str, is_admin: bool = False) ->
             unit = f'uniselv-chr-test-{int(time.time() * 1000) % 100000}'
             cmd = [
                 'systemd-run', '--quiet', f'--unit={unit}', '--pipe', '--wait', '--collect',
-                '-p', 'MemoryMax=1G', '-p', 'TasksMax=256',
-                '--', 'su', '-', username, '-s', '/bin/bash', '-c', inner_cmd
+                '-p', 'MemoryMax=1G', '-p', 'TasksMax=256', *account_unit_args(username, _resolve_user_ids(username)[0]),
+                '--', '/bin/bash', '-c', inner_cmd
             ]
         else:
             cmd = ['su', '-', username, '-s', '/bin/bash', '-c', inner_cmd]
@@ -4917,10 +4977,19 @@ def _parse_nft_allowed_skuid_set(nft_output: str, proxy_port: int) -> List[int]:
     return sorted(set(found_uids))
 
 
+def _warp_conn_cap(db_path: str) -> int:
+    try:
+        import tuning
+        return max(0, int(tuning.get('warp_max_conns_per_account', db_path)))
+    except Exception:
+        return 0
+
+
 def _is_warp_nft_active(
     proxy_port: int,
     globally_enabled: Optional[bool] = None,
     allowed_uids: Optional[List[int]] = None,
+    conn_cap: Optional[int] = None,
 ) -> bool:
     """Return True if `nftables` `inet uniselv_warp` table matches port, root accept, reject rule, and UID set."""
     nft_bin = _find_nft_bin()
@@ -4941,14 +5010,26 @@ def _is_warp_nft_active(
             live_uids = _parse_nft_allowed_skuid_set(out, port)
             if live_uids != expected:
                 return False
+            if conn_cap is not None:
+                # A changed per-account connection cap is drift too.
+                live_caps = {int(u): int(n) for n, u in re.findall(r'ct count over (\d+).*?comment "uniselv-cap-(\d+)"', out)}
+                if live_caps != ({u: int(conn_cap) for u in expected} if conn_cap else {}):
+                    return False
         return True
     except Exception:
         return False
 
 
-def build_warp_nftables_ruleset(proxy_port: int, globally_enabled: bool, allowed_uids: List[int]) -> str:
-    """Build atomic nftables ruleset confining localhost SOCKS5 proxy port to root and permitted UIDs."""
+def build_warp_nftables_ruleset(proxy_port: int, globally_enabled: bool, allowed_uids: List[int],
+                                max_conns_per_account: int = 0) -> str:
+    """Build atomic nftables ruleset confining localhost SOCKS5 proxy port to root and permitted UIDs.
+
+    max_conns_per_account > 0 caps each account's simultaneous connections to
+    the shared proxy (conntrack count per account rule), so one account cannot
+    crowd out everyone else on the shared tunnel.
+    """
     port = int(proxy_port)
+    cap = max(0, int(max_conns_per_account or 0))
     clean_uids = sorted({int(u) for u in allowed_uids if int(u) > 0})
     lines = [
         f'table inet {WARP_NFT_TABLE} {{',
@@ -4961,6 +5042,8 @@ def build_warp_nftables_ruleset(proxy_port: int, globally_enabled: bool, allowed
         for u in clean_uids:
             lines.append(f'        oifname "lo" tcp dport {port} meta skuid {u} tcp flags & (syn | ack) == syn counter comment "uniselv-conn-{u}"')
             lines.append(f'        oifname "lo" tcp dport {port} meta skuid {u} counter comment "uniselv-bytes-{u}"')
+            if cap:
+                lines.append(f'        oifname "lo" tcp dport {port} meta skuid {u} ct count over {cap} counter reject with tcp reset comment "uniselv-cap-{u}"')
         uid_set = ', '.join(str(u) for u in clean_uids)
         lines.append(f'        oifname "lo" tcp dport {port} meta skuid {{ {uid_set} }} accept')
     lines.extend([
@@ -4999,7 +5082,8 @@ def read_warp_usage_counters() -> Dict[int, Dict[str, int]]:
         return {}
 
 
-def _apply_warp_nftables(proxy_port: int, globally_enabled: bool, allowed_uids: List[int]) -> Tuple[bool, str]:
+def _apply_warp_nftables(proxy_port: int, globally_enabled: bool, allowed_uids: List[int],
+                         max_conns_per_account: int = 0) -> Tuple[bool, str]:
     """Replace the isolated `inet uniselv_warp` nftables table in a single atomic batch."""
     if not _is_posix_host():
         return True, 'simulated'
@@ -5009,7 +5093,7 @@ def _apply_warp_nftables(proxy_port: int, globally_enabled: bool, allowed_uids: 
     batch = (
         f'add table inet {WARP_NFT_TABLE}\n'
         f'delete table inet {WARP_NFT_TABLE}\n'
-        + build_warp_nftables_ruleset(proxy_port, globally_enabled, allowed_uids)
+        + build_warp_nftables_ruleset(proxy_port, globally_enabled, allowed_uids, max_conns_per_account)
     )
     res = subprocess.run([nft_bin, '-f', '-'], input=batch, capture_output=True, text=True, timeout=8)
     if res.returncode != 0:
@@ -5194,7 +5278,8 @@ def get_warp_engine_status(collector: Any, db_path: str) -> Dict[str, Any]:
         })
 
     expected_uids = _get_expected_warp_uids(collector, db_path, globally_on)
-    nft_active = _is_warp_nft_active(proxy_port, globally_enabled=globally_on, allowed_uids=expected_uids) if installed else False
+    nft_active = _is_warp_nft_active(proxy_port, globally_enabled=globally_on, allowed_uids=expected_uids,
+                                     conn_cap=_warp_conn_cap(db_path)) if installed else False
     csf_egress = get_warp_csf_egress_status()
     return {
         'success': True,
@@ -5292,7 +5377,7 @@ def sync_warp_os_permissions(collector: Any, db_path: str) -> Dict[str, Any]:
                 pass
         synced.append({'username': uname, 'uid': uid_val, 'allowed': allowed, 'member': uname in current_members})
 
-    fw_ok, fw_detail = _apply_warp_nftables(proxy_port, globally_on, allowed_uids)
+    fw_ok, fw_detail = _apply_warp_nftables(proxy_port, globally_on, allowed_uids, _warp_conn_cap(db_path))
     return {
         'success': fw_ok,
         'globally_enabled': globally_on,
@@ -5333,7 +5418,8 @@ def reconcile_warp_permissions(collector: Any, db_path: str) -> Dict[str, Any]:
             except OSError:
                 pass
 
-    if not _is_warp_nft_active(proxy_port, globally_enabled=globally_on, allowed_uids=expected_uids):
+    if not _is_warp_nft_active(proxy_port, globally_enabled=globally_on, allowed_uids=expected_uids,
+                               conn_cap=_warp_conn_cap(db_path)):
         drifted.append(f'nft:{WARP_NFT_TABLE}:missing_or_stale')
 
     svc_st = _query_systemd_unit(WARP_SVC_UNIT)
@@ -5765,8 +5851,8 @@ def run_user_warp_test(username: str, db_path: str, is_admin: bool = False) -> D
             unit = f'uniselv-warp-test-{int(time.time() * 1000) % 100000}'
             cmd = [
                 'systemd-run', '--quiet', f'--unit={unit}', '--pipe', '--wait', '--collect',
-                '-p', 'MemoryMax=256M', '-p', 'TasksMax=32',
-                '--', 'su', '-', username, '-s', '/bin/bash', '-c', inner_cmd,
+                '-p', 'MemoryMax=256M', '-p', 'TasksMax=32', *account_unit_args(username, _resolve_user_ids(username)[0]),
+                '--', '/bin/bash', '-c', inner_cmd,
             ]
         else:
             cmd = ['su', '-', username, '-s', '/bin/bash', '-c', inner_cmd]

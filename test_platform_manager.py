@@ -32,6 +32,9 @@ import openswoole_manager as om
 import platform_manager as pm
 import schema
 from ipc_server import IpcRequestHandler
+from _resman_test_support import needs_privilege, sandbox_agent_modules
+
+sandbox_agent_modules()
 
 
 class _FakeCollector:
@@ -320,6 +323,7 @@ class PlatformManagerTestCase(unittest.TestCase):
         contain_mock.assert_called_once_with(1001, 2001)
         stop_mock.assert_called_once_with(1001, 2002, 0)
 
+    @needs_privilege('trimming runs in the privileged worker as the account uid')
     def test_log_tail_truncation_and_symlink_rejection(self):
         home_dir = self.base / 'home_s1'
         log_dir = home_dir / 'storage' / 'logs'
@@ -327,8 +331,9 @@ class PlatformManagerTestCase(unittest.TestCase):
         log_file = log_dir / 'laravel.log'
         log_file.write_text('\n'.join(f'line-{i}' for i in range(2500)) + '\n', encoding='utf-8')
 
-        res = pm.truncate_app_log(self.db_path, 'starter1', 'starter1', 'storage/logs/laravel.log', keep_lines=100, is_admin=False, home_override=str(home_dir))
-        self.assertTrue(res['success'])
+        with mock.patch.object(pm, '_resolve_user_ids', return_value=(1001, 1001, str(home_dir))):
+            res = pm.truncate_app_log(self.db_path, 'starter1', 'starter1', 'storage/logs/laravel.log', keep_lines=100, is_admin=False, home_override=str(home_dir))
+        self.assertTrue(res.get('success'), res)
         self.assertGreater(res['freed_bytes'], 1000)
         remaining = log_file.read_text(encoding='utf-8').splitlines()
         self.assertEqual(len(remaining), 100)
@@ -671,6 +676,7 @@ class PlatformManagerTestCase(unittest.TestCase):
             res_pass = pm.control_laravel_service(self.db_path, 'starter1', 'starter1', svc_id, 'test', is_admin=False)
         self.assertTrue(res_pass['all_passed'])
 
+    @needs_privilege('Supervisor scope folders are chowned to the account')
     def test_per_user_permissions_enforcement_and_supervisor_sanitization(self):
         # Default permission policy: Laravel types allowed, Supervisor opt-in False
         perms0 = pm.get_user_platform_permissions(self.db_path, 'starter1')
@@ -1011,14 +1017,22 @@ class PlatformManagerTestCase(unittest.TestCase):
         proc_dir_fpm.mkdir(parents=True)
         (proc_dir_fpm / 'cmdline').write_bytes(b'php-fpm:\x00pool\x00starter1\x00')
 
-        fake_stat_user = mock.MagicMock(st_uid=1001)
-
         killed_signals = []
         def _fake_kill(pid, sig):
             killed_signals.append((pid, sig))
 
-        def _fake_stat(path):
-            return fake_stat_user
+        real_stat = os.stat
+        proc_dirs = {str(proc_dir_artisan), str(proc_dir_fpm)}
+
+        def _fake_stat(path, *args, **kwargs):
+            # Only the fake /proc entries pretend to belong to uid 1001; every
+            # other stat (os.path.isfile, open, ...) stays real on every OS.
+            result = real_stat(path, *args, **kwargs)
+            if str(path) in proc_dirs:
+                fields = list(tuple(result)[:10])
+                fields[4] = 1001
+                return os.stat_result(fields)
+            return result
 
         with mock.patch.object(pm, '_resolve_user_ids', return_value=(1001, 1001, str(home_dir))), \
              mock.patch.object(pm.os, 'name', 'posix'), \
@@ -1113,6 +1127,7 @@ class PlatformManagerTestCase(unittest.TestCase):
         self.assertFalse(rec_ok['repaired'])
         sync_noop.assert_not_called()
 
+    @needs_privilege('restored ACL files are chowned to the redis user')
     def test_redis_acl_backup_and_upgrade_recovery(self):
         bak_dir = self.base / 'durable_redis_bak'
         webuzo_bak_root = self.base / 'webuzo_backups'

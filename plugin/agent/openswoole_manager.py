@@ -169,6 +169,72 @@ def find_php_config(prefix: pathlib.Path) -> Optional[str]:
     return None
 
 
+# PHP probe results per binary. They stay valid while the binary, php-config,
+# php.ini, every php.d/*.ini and the openswoole.so they point at are unchanged
+# (the TTL is only a safety net), so the minute-by-minute background check no
+# longer starts two processes per PHP version.
+PROBE_TTL = 900
+_probe_cache: Dict[str, Tuple[tuple, float, Dict[str, Any]]] = {}
+
+
+def _probe_signature(entry: pathlib.Path, php_config: Optional[str], ext_dir: str) -> tuple:
+    paths = [entry / 'bin' / 'php', entry / 'etc' / 'php.ini']
+    if php_config:
+        paths.append(pathlib.Path(php_config))
+    if ext_dir:
+        paths.append(pathlib.Path(ext_dir) / 'openswoole.so')
+    try:
+        paths += sorted((entry / 'etc' / 'php.d').glob('*.ini'))
+    except OSError:
+        pass
+    items = []
+    for path in paths:
+        try:
+            info = path.stat()
+            items.append((str(path), info.st_size, info.st_mtime_ns))
+        except OSError:
+            items.append((str(path), None, None))
+    return tuple(items)
+
+
+def _probe_php(entry: pathlib.Path, php_bin: pathlib.Path, php_config: Optional[str]) -> Dict[str, Any]:
+    key = str(php_bin)
+    hit = _probe_cache.get(key)
+    if hit and time.monotonic() - hit[1] < PROBE_TTL and hit[0] == _probe_signature(entry, php_config, hit[2].get('ext_dir', '')):
+        return dict(hit[2])
+    probe_code = (
+        'echo json_encode(['
+        '"ver"=>PHP_VERSION,'
+        '"id"=>PHP_VERSION_ID,'
+        '"ext_dir"=>ini_get("extension_dir"),'
+        '"loaded"=>extension_loaded("openswoole"),'
+        '"ext_ver"=>extension_loaded("openswoole")?(phpversion("openswoole")?:"loaded"):""'
+        ']);'
+    )
+    result: Dict[str, Any] = {}
+    try:
+        proc = subprocess.run(
+            [str(php_bin), '-d', 'display_startup_errors=0', '-r', probe_code],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+    except Exception as exc:
+        return {'error': f'PHP probe error: {exc}'}
+    if php_config:
+        try:
+            pc = subprocess.run([php_config, '--extension-dir'], capture_output=True, text=True, timeout=5)
+            if pc.returncode == 0:
+                result['php_config_ext_dir'] = pc.stdout.strip().rstrip('/')
+        except Exception:
+            pass
+    if result.get('ver'):
+        _probe_cache[key] = (_probe_signature(entry, php_config, str(result.get('ext_dir', ''))), time.monotonic(), dict(result))
+    return result
+
+
 def discover_php_versions(apps_dir: pathlib.Path = APPS_DIR, disabled_versions: Optional[set] = None) -> Dict[str, Dict[str, Any]]:
     """Inspect all installed Webuzo PHP branches cleanly without mutating anything."""
     disabled = disabled_versions or set()
@@ -237,39 +303,17 @@ def discover_php_versions(apps_dir: pathlib.Path = APPS_DIR, disabled_versions: 
             'last_build_at': version_state.get(ver, {}).get('last_build_at', 0),
         }
 
-        probe_code = (
-            'echo json_encode(['
-            '"ver"=>PHP_VERSION,'
-            '"id"=>PHP_VERSION_ID,'
-            '"ext_dir"=>ini_get("extension_dir"),'
-            '"loaded"=>extension_loaded("openswoole"),'
-            '"ext_ver"=>extension_loaded("openswoole")?(phpversion("openswoole")?:"loaded"):""'
-            ']);'
-        )
-        try:
-            proc = subprocess.run(
-                [str(php_bin), '-d', 'display_startup_errors=0', '-r', probe_code],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                parsed = json.loads(proc.stdout.strip().splitlines()[-1])
-                info['php_version'] = str(parsed.get('ver', ''))
-                info['php_version_id'] = int(parsed.get('id', 0) or 0)
-                info['extension_dir'] = str(parsed.get('ext_dir', '')).rstrip('/')
-                info['loaded'] = bool(parsed.get('loaded', False))
-                info['openswoole_version'] = str(parsed.get('ext_ver', ''))
-        except Exception as exc:
-            info['last_error'] = f'PHP probe error: {exc}'
-
-        if info['php_config']:
-            try:
-                pc = subprocess.run([info['php_config'], '--extension-dir'], capture_output=True, text=True, timeout=5)
-                if pc.returncode == 0:
-                    info['php_config_ext_dir'] = pc.stdout.strip().rstrip('/')
-            except Exception:
-                pass
+        parsed = _probe_php(entry, php_bin, info['php_config'])
+        if parsed.get('error'):
+            info['last_error'] = parsed['error']
+        elif parsed.get('ver'):
+            info['php_version'] = str(parsed.get('ver', ''))
+            info['php_version_id'] = int(parsed.get('id', 0) or 0)
+            info['extension_dir'] = str(parsed.get('ext_dir', '')).rstrip('/')
+            info['loaded'] = bool(parsed.get('loaded', False))
+            info['openswoole_version'] = str(parsed.get('ext_ver', ''))
+        if parsed.get('php_config_ext_dir'):
+            info['php_config_ext_dir'] = parsed['php_config_ext_dir']
 
         if info['extension_dir']:
             so_path = pathlib.Path(info['extension_dir']) / 'openswoole.so'

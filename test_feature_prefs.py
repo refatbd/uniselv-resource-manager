@@ -1,4 +1,5 @@
 """Tests for customer Feature Switches: a feature works only when the admin allows it AND the customer switched it on."""
+import _resman_test_support  # noqa: F401  (refuses to run as root)
 import pathlib
 import sqlite3
 import sys

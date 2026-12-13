@@ -688,6 +688,7 @@ const UniselvResMan = {
             } else if (resolved === 'processes') {
                 const tf = document.getElementById('uniselv-usage-timeframe')?.value || 'today';
                 this.loadCurrentUsage(tf);
+                this.loadServiceUsage('enduser');
                 this.loadLiveProcesses();
                 this.loadEnduserOpenSwoole();
             } else if (resolved === 'snapshots') {

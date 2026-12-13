@@ -54,10 +54,31 @@ def lock(name):
 # changing them never restarts a customer PHP pool.
 RUNTIME_TUNING_KEYS=('admissionWaitSeconds','opcacheChargeMiB','masterBaseMiB','workerChargeMode',
     'workerChargeMinSamples','workerChargeFloorMiB','workerChargeHeadroom','workerFootprintHalfLifeHours',
-    'footprintSampleSeconds')
+    'footprintSampleSeconds','shareMode','regrantHoldSeconds','regrantDrainSeconds','queueWaitSeconds',
+    'streamReserveWorkers')
+
+# Live-sharing defaults (used when tuning.json does not set them).
+#  shareMode           'plan' = busy sites split contended workers in proportion to
+#                      their plan ceiling; 'equal' = the same share for every site.
+#  regrantHoldSeconds  a site keeps workers it was just given for this long before an
+#                      already-running busy neighbour can take them back (a neighbour
+#                      with no workers at all never waits).
+#  regrantDrainSeconds bounded pause of a legacy (not relay-enforced) site while it
+#                      restarts with fewer workers. Relay-enforced sites never pause.
+#  queueWaitSeconds    longest wait in a site's own queue; run time starts at dispatch.
+#  streamReserveWorkers extra worker kept for ordinary pages while a site serves live
+#                      streams (SSE, AI chat), so open streams cannot block the site.
+def live_sharing(p,key):
+    defaults={'shareMode':'plan','regrantHoldSeconds':30,'regrantDrainSeconds':5,
+        'queueWaitSeconds':90,'streamReserveWorkers':1}
+    value=p.get(key)
+    return defaults[key] if value is None else value
 
 
 def _validate_runtime_tuning(data):
+    if data.get('shareMode','plan') not in ('plan','equal'):raise ValueError('Invalid shareMode')
+    for key,low,high in (('regrantHoldSeconds',0,600),('regrantDrainSeconds',1,60),('queueWaitSeconds',5,3600),('streamReserveWorkers',0,4)):
+        if key in data and (type(data[key]) is not int or not low<=data[key]<=high):raise ValueError('Invalid '+key)
     if 'admissionWaitSeconds' in data and (type(data['admissionWaitSeconds']) is not int or not 1<=data['admissionWaitSeconds']<=30):raise ValueError('Invalid admissionWaitSeconds')
     if 'opcacheChargeMiB' in data and (type(data['opcacheChargeMiB']) is not int or not 0<=data['opcacheChargeMiB']<=data['opcacheMiB']):raise ValueError('Invalid opcacheChargeMiB')
     if 'masterBaseMiB' in data and (type(data['masterBaseMiB']) is not int or not 8<=data['masterBaseMiB']<=1024):raise ValueError('Invalid masterBaseMiB')
@@ -101,6 +122,29 @@ def policy():
 def warm_idle_seconds(p):
     """One minute per affordable warm-master footprint, bounded operational TTL."""
     return max(60,min(900,int(p['phpBudgetMiB'])//max(1,48+int(p['opcacheMiB']))*60))
+
+
+def code_identity(path):
+    """(inode, size, mtime) of a script on disk, or None when it cannot be read."""
+    try:st=os.stat(path)
+    except (OSError,TypeError,ValueError):return None
+    return (st.st_ino,st.st_size,st.st_mtime_ns)
+
+
+def code_upgrade_ready(path,started,rejected=None):
+    """Has the gateway script been replaced by a version that compiles?
+
+    Returns (ready, identity). A deploy replaces /usr/local/sbin/webuzo-isolation.py,
+    but a gateway that is never idle would keep the old code forever. A broken
+    file never retires a working gateway; `rejected` (an identity that already
+    failed) is not compiled again until the file changes once more.
+    """
+    current=code_identity(path)
+    if current is None or current==started or current==rejected:return False,current
+    try:
+        with open(path,'rb') as handle:compile(handle.read(),path,'exec')
+    except (OSError,SyntaxError,ValueError):return False,current
+    return True,current
 
 
 def idle_retirement_reason(elapsed,ttl,quiescent,peer_waiting,available_mib,reserve_mib):
@@ -246,15 +290,69 @@ def ensure_native_cgroup_guard():
     return {'required':True,'active':True}
 
 
+ORPHAN_HELPER_EXES=('/usr/bin/dbus-daemon','/usr/libexec/at-spi-bus-launcher','/usr/libexec/at-spi2-registryd')
+BROWSER_EXE_NAMES=('chrome','chromium','chromium-browser','headless_shell','chrome-headless-shell')
+
+
+def reap_orphan_session_helpers(uids,min_age=3600,proc_root='/proc',cgroup_root='/sys/fs/cgroup'):
+    """Stop D-Bus / AT-SPI helpers that ended Chrome or login sessions left behind.
+
+    They are re-parented to init, never exit on their own and are charged to
+    the account's plan forever. Only a hosting account's own helper binaries
+    are signalled, only when they are older than min_age, and never while the
+    account still runs a browser or a systemd user manager that owns them.
+    """
+    proc_root=pathlib.Path(proc_root)
+    try:
+        uptime=float((proc_root/'uptime').read_text().split()[0]);clk=os.sysconf('SC_CLK_TCK')
+    except (OSError,ValueError,IndexError):return []
+    helpers={};busy=set()
+    for proc in proc_root.iterdir():
+        if not proc.name.isdigit():continue
+        try:
+            uid=proc.stat().st_uid
+            if uid not in uids:continue
+            exe=os.readlink(proc/'exe')
+            if exe.endswith(' (deleted)'):exe=exe[:-10]  # binary upgraded after the helper started
+            if os.path.basename(exe) in BROWSER_EXE_NAMES:busy.add(uid);continue
+            if exe not in ORPHAN_HELPER_EXES:continue
+            fields=(proc/'stat').read_text().rsplit(')',1)[1].split()
+            if int(fields[1])!=1:continue
+            if uptime-int(fields[19])/clk<min_age:continue
+            if exe.endswith('dbus-daemon') and b'--session' not in (proc/'cmdline').read_bytes():continue
+            helpers.setdefault(uid,[]).append(int(proc.name))
+        except (OSError,ValueError,IndexError):continue
+    reaped=[]
+    for uid,pids in helpers.items():
+        manager=pathlib.Path(cgroup_root)/'user.slice'/('user-'+str(uid)+'.slice')/('user@'+str(uid)+'.service')
+        if uid in busy or manager.exists():continue
+        for pid in pids:
+            try:
+                if (proc_root/str(pid)).stat().st_uid!=uid:continue
+                os.kill(pid,signal.SIGTERM);reaped.append(pid)
+            except (OSError,ProcessLookupError):continue
+    return reaped
+
+
 def native_cgroup_guard():
     alive=threading.Event();alive.set()
     def stop(*_):alive.clear()
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,stop)
+    next_reap=time.monotonic()+60
     while alive.is_set():
         result=native_cgroup_pass()
         if result['errors']:print(json.dumps({'event':'native_cgroup_guard',**result}),file=sys.stderr,flush=True)
-        # Five seconds matches the inspected vendor reconciliation cadence.
-        for _ in range(50):
+        if time.monotonic()>=next_reap:
+            next_reap=time.monotonic()+300
+            try:
+                reaped=reap_orphan_session_helpers(native_account_uids())
+                if reaped:print(json.dumps({'event':'orphan_session_helpers_reaped','pids':reaped[:50],'count':len(reaped)}),file=sys.stderr,flush=True)
+            except Exception as exc:
+                print(json.dumps({'event':'orphan_session_helpers_error','error':str(exc)[:160]}),file=sys.stderr,flush=True)
+        # Two seconds: anything an account starts outside its slice (cron jobs,
+        # Supervisor programs of older configs, panel helpers) is charged to its
+        # plan within two seconds. A pass only stats /proc, so this stays cheap.
+        for _ in range(20):
             if not alive.is_set():break
             time.sleep(.1)
 
@@ -643,13 +741,14 @@ def peer_budget_pressure(leases, peers, p):
     return free<required
 
 
-def publish_runtime_demand(unit,uid,ceiling,demand,minimum_mib=None):
+def publish_runtime_demand(unit,uid,ceiling,demand,minimum_mib=None,streams=0):
     """A granted busy peer remains demand; a cleared waiting ticket is not idleness."""
     if type(demand) is not int or demand<0:raise ValueError('Invalid runtime demand')
     directory=RUN/'demand';directory.mkdir(mode=0o700,exist_ok=True);path=directory/unit
     if not demand:path.unlink(missing_ok=True);return
     row={'uid':uid,'wanted':min(ceiling,demand),'ceiling':ceiling,'expires':time.monotonic()+3}
     if minimum_mib is not None:row['minimumMiB']=minimum_mib
+    if _small_count(streams):row['streams']=_small_count(streams)
     atomic(path,json.dumps(row))
 
 
@@ -667,12 +766,43 @@ def clear_runtime_demand(unit):
     (RUN/'demand'/unit).unlink(missing_ok=True)
 
 
-def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
+def _small_count(value):
+    return value if type(value) is int and 0<=value<=128 else 0
+
+
+def share_workers(claims,available,p):
+    """Split affordable workers between busy claimants (max-min fairness).
+
+    Every claimant first gets one worker (plus the stream reserve while it serves
+    live streams), so no busy site is ever starved. The rest is shared in
+    proportion to each claimant's weight (its plan ceiling) in 'plan' mode, or
+    equally in 'equal' mode. Ties go to the lower name so all proxies agree.
+    """
+    grants={name:0 for name in claims};order=sorted(claims)
+    weighted=live_sharing(p,'shareMode')=='plan';reserve=live_sharing(p,'streamReserveWorkers')
+    floors={name:min(c['wanted'],1+(reserve if c.get('streams',0)>0 else 0)) for name,c in claims.items()}
+    while True:
+        changed=False
+        for name in order:
+            if grants[name]<floors[name] and available>=claims[name]['rss']:
+                grants[name]+=1;available-=claims[name]['rss'];changed=True
+        if not changed:break
+    while True:
+        candidates=[name for name in order if grants[name]<claims[name]['wanted'] and available>=claims[name]['rss']]
+        if not candidates:break
+        weight=lambda name:max(1,claims[name].get('weight',1)) if weighted else 1
+        name=min(candidates,key=lambda n:((grants[n]+1)/weight(n),n))
+        grants[name]+=1;available-=claims[name]['rss']
+    return grants
+
+
+def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p,streams=0):
     """Water-fill live demand, charging idle leases in full before sharing workers.
 
     Persistent busy-peer heartbeats prevent grow/shrink ping-pong when a peer's
     waiting ticket disappears after a successful grant. Nothing here releases a
     reservation; admission and drained regrant still enforce actual lease costs.
+    Contended workers are shared by plan weight (see share_workers).
     """
     if demand<1:return ceiling
     own=leases[unit];rss=worker_charge(p,unit);claims={};idle_cost=0;now=time.monotonic()
@@ -685,14 +815,14 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
         return min(ceiling,contention_ceiling(ceiling,max(1,int(own['costMiB'])-int(own['runtimeMaxChildren'])*own_rss-floor_overhead),p,len(set(leases)|peers),rss=rss)) if peer_budget_pressure(leases,peers,p) else ceiling
     for name,row in leases.items():
         current=int(row['runtimeMaxChildren']);row_rss=row_worker_charge(row,p);overhead=int(row['costMiB'])-current*row_rss;row_upper=lease_upper(row)
-        if name==unit:claims[name]={'wanted':min(ceiling,demand),'overhead':int(row['costMiB'])-current*row_worker_charge(row,p),'rss':rss};continue
-        wanted=None
+        if name==unit:claims[name]={'wanted':min(ceiling,demand),'overhead':int(row['costMiB'])-current*row_worker_charge(row,p),'rss':rss,'weight':ceiling,'streams':_small_count(streams)};continue
+        wanted=None;peer_streams=0
         try:
             record=json.loads((RUN/'demand'/name).read_text())
             if (record.get('uid')==row['uid'] and type(record.get('expires')) in (int,float)
                     and now<record['expires']<float('inf') and type(record.get('wanted')) is int
                     and type(record.get('ceiling')) is int and 1<=record['wanted']<=record['ceiling']<=row_upper):
-                wanted=record['wanted']
+                wanted=record['wanted'];peer_streams=_small_count(record.get('streams'))
         except (OSError,ValueError,TypeError,KeyError):pass
         if wanted is None and name in peers:
             try:
@@ -701,7 +831,7 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
                 wanted=cap
             except (OSError,ValueError,TypeError,KeyError):return fallback()
         if wanted is None:idle_cost+=int(row['costMiB'])
-        else:claims[name]={'wanted':wanted,'overhead':overhead,'rss':row_rss}
+        else:claims[name]={'wanted':wanted,'overhead':overhead,'rss':row_rss,'weight':row_upper,'streams':peer_streams}
     # A restarted backend temporarily has no lease, but its live proxy still
     # owns queued demand. Do not let peers steal that claimant's fair target.
     unleased=set(peers)-set(leases)
@@ -716,7 +846,8 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
             minimum=record['minimumMiB'];peer_rss=record.get('workerChargeMiB',int(p['workerRssMiB']))
             if type(peer_rss) is not int or peer_rss<1:peer_rss=int(p['workerRssMiB'])
             if type(minimum) is not int or minimum<peer_rss+floor_overhead:continue
-            claims[path.name]={'wanted':record['wanted'],'overhead':minimum-peer_rss,'rss':peer_rss};unleased.discard(path.name)
+            claims[path.name]={'wanted':record['wanted'],'overhead':minimum-peer_rss,'rss':peer_rss,
+                'weight':record['ceiling'],'streams':_small_count(record.get('streams'))};unleased.discard(path.name)
         except (OSError,ValueError,TypeError,KeyError):continue
     for name in unleased:
         try:
@@ -724,18 +855,14 @@ def fair_demand_ceiling(unit,ceiling,demand,leases,peers,p):
             peer_rss=ticket.get('workerChargeMiB',int(p['workerRssMiB']))
             if type(peer_rss) is not int or peer_rss<1:peer_rss=int(p['workerRssMiB'])
             if type(minimum) is not int or minimum<peer_rss+floor_overhead or type(cap) is not int or not 1<=cap<=128:return fallback()
-            claims[name]={'wanted':cap,'overhead':minimum-peer_rss,'rss':peer_rss}
+            weight=ticket.get('weight',cap)
+            claims[name]={'wanted':cap,'overhead':minimum-peer_rss,'rss':peer_rss,'weight':weight if type(weight) is int and 1<=weight<=128 else cap}
         except (OSError,ValueError,TypeError,KeyError):return fallback()
     if len(claims)<2:return ceiling  # Idle peers must still receive an unfunded-demand ticket.
     needed=idle_cost+sum(c['overhead']+c['rss']*(max(int(own['runtimeMaxChildren']),c['wanted']) if n==unit else c['wanted']) for n,c in claims.items())
     if needed<=p['phpBudgetMiB']:return ceiling
-    available=p['phpBudgetMiB']-idle_cost-sum(c['overhead'] for c in claims.values());grants={name:0 for name in claims}
-    while True:
-        changed=False
-        for name in sorted(claims):
-            if grants[name]<claims[name]['wanted'] and available>=claims[name]['rss']:
-                grants[name]+=1;available-=claims[name]['rss'];changed=True
-        if not changed:break
+    available=p['phpBudgetMiB']-idle_cost-sum(c['overhead'] for c in claims.values())
+    grants=share_workers(claims,available,p)
     return min(ceiling,max(1,grants[unit]))
 
 
@@ -771,6 +898,7 @@ def compact_idle_lease(unit, limits):
         if charged>cost*1048576:return False
         previous=int(row['runtimeMaxChildren']);old_cost=int(row['costMiB'])
         row.update(runtimeMaxChildren=1,costMiB=cost,lastResizeAt=time.time(),idleCompacted=True)
+        row.pop('settleCostMiB',None)
         atomic(path,json.dumps(row))
         return {'previous':previous,'ceiling':1,'releasedMiB':max(0,old_cost-cost)}
 
@@ -828,6 +956,29 @@ def runtime_dispatch_limit(unit,upper):
     return min(upper,grant) if row.get('relayEnforced') else upper
 
 
+def settle_live_shrink(unit,limits,active):
+    """Lower a live-shrunk reservation as the workers above the new limit finish.
+
+    Returns the MiB released now, 0 while nothing changed, or None once the lease
+    carries no pending settlement (the caller stops polling).
+    """
+    if type(active) is not int or active<0:return 0
+    p=policy()
+    with lock('admission'):
+        path=RUN/'slots'/unit
+        try:row=json.loads(path.read_text())
+        except FileNotFoundError:return None
+        settle=row.get('settleCostMiB')
+        if type(settle) is not int or settle<1:return None
+        rss=row_worker_charge(row,p);current=int(row['runtimeMaxChildren']);old=int(row['costMiB'])
+        cost=max(settle,min(old,max(current,active)*rss+master_charge(p)+limits['memoryMiB']))
+        if cost>=old and cost>settle:return 0
+        row['costMiB']=cost
+        if cost<=settle:row.pop('settleCostMiB',None)
+        atomic(path,json.dumps(row))
+        return max(0,old-cost)
+
+
 def clear_elastic_demand(unit):
     ticket=RUN/'waiting'/unit
     try:
@@ -872,8 +1023,17 @@ def backend_drained(unit,backend):
     except (OSError,ValueError,IndexError):return False
 
 
-def elastic_regrant_plan(unit,limits,demand):
-    """Plan a drained restart, never resize/stop an in-flight FPM request here."""
+def elastic_regrant_plan(unit,limits,demand,active=None,streams=0):
+    """Resize a running grant; never stop or interrupt an in-flight FPM request.
+
+    Relay-enforced grants grow and shrink live: only the relay dispatch limit and
+    the lease reservation change, so the warm backend and its OPcache stay up
+    and the queue keeps moving. A shrunk lease keeps charging the workers still
+    busy above the new limit until they finish (settle_live_shrink). Legacy
+    grants still use a short drained restart. Already-running busy neighbours
+    must wait regrantHoldSeconds after this site grew; a neighbour without any
+    workers (cold admission) never waits.
+    """
     match=re.fullmatch(r'wpiso-fpm-(php\d{2,3})-([a-z_][a-z0-9_-]*)\.service',unit)
     if not match:raise ValueError('Invalid elastic runtime unit')
     p=policy()
@@ -890,23 +1050,41 @@ def elastic_regrant_plan(unit,limits,demand):
         stored_ceiling=own.get('accountCeiling',native)
         if type(stored_ceiling) is not int or not 1<=stored_ceiling<=128:raise ValueError('Invalid elastic worker lease')
         if not 1<=current<=max(native,ceiling,stored_ceiling)<=128:raise ValueError('Invalid elastic worker lease')
-        publish_runtime_demand(unit,uid,ceiling,demand,minimum_mib)
+        publish_runtime_demand(unit,uid,ceiling,demand,minimum_mib,streams)
         peers=waiting_units(unit)
         leases={path.name:json.loads(path.read_text()) for path in (RUN/'slots').glob('*.service')}
-        target=fair_demand_ceiling(unit,ceiling,demand,leases,peers,p)
+        target=fair_demand_ceiling(unit,ceiling,demand,leases,peers,p,streams)
         waiting=RUN/'waiting';waiting.mkdir(mode=0o700,exist_ok=True);ticket=waiting/unit
         def request(cap):
+            # Refreshed every rebalance tick while demand lasts, so a short expiry
+            # is enough; a long request timeout must not leave a stale claim.
             atomic(ticket,json.dumps({'mode':'elastic','uid':uid,'ceiling':cap,
-                'minimumMiB':minimum_mib,'workerChargeMiB':rss,
-                'expires':time.monotonic()+limits['timeout']+5}))
+                'minimumMiB':minimum_mib,'workerChargeMiB':rss,'weight':ceiling,
+                'expires':time.monotonic()+min(limits['timeout'],15)+5}))
         if current>target:
             # No queued/forwarded request means this is an idle or post-response
             # backend. Let verified idle compaction/yield handle it; restarting
             # here would discard its warm cache or interrupt background work.
             if demand==0:
                 clear_elastic_demand(unit);return None
+            reason='peer_fair_share' if target<ceiling else 'account_boundary'
+            cold_peer=any(name not in leases for name in peers)
+            held=time.time()-float(own.get('lastGrowAt',0) or 0)
+            if reason=='peer_fair_share' and not cold_peer and held<live_sharing(p,'regrantHoldSeconds'):
+                clear_elastic_demand(unit);return None  # Just grew: busy neighbours wait out the hold.
+            if own.get('relayEnforced') and elastic_proxy_ready(unit):
+                busy=current if type(active) is not int else max(0,min(current,active))
+                target_cost=target*rss+master_charge(p)+limits['memoryMiB']
+                cost=max(target,busy)*rss+master_charge(p)+limits['memoryMiB']
+                own.update(runtimeMaxChildren=target,costMiB=min(old_cost,cost) if busy>target else target_cost,
+                    workerChargeMiB=rss,lastResizeAt=time.time(),lastShrinkAt=time.time(),idleCompacted=False)
+                if own['costMiB']>target_cost:own['settleCostMiB']=target_cost
+                else:own.pop('settleCostMiB',None)
+                atomic(lease,json.dumps(own));clear_elastic_demand(unit)
+                return {'ceiling':target,'previous':current,'reasonDetail':reason,'liveShrink':True,
+                    'settling':'settleCostMiB' in own}
             request(target)
-            return {'ceiling':target,'previous':current,'reasonDetail':'peer_fair_share' if target<ceiling else 'account_boundary'}
+            return {'ceiling':target,'previous':current,'reasonDetail':reason}
         if demand<=current or current>=ceiling:
             clear_elastic_demand(unit);return None
         if current>=target:
@@ -926,7 +1104,8 @@ def elastic_regrant_plan(unit,limits,demand):
             available+min(old_cost,charged),account_available,rss=rss)
         if granted>current:
             if own.get('relayEnforced') and elastic_proxy_ready(unit):
-                own.update(runtimeMaxChildren=granted,costMiB=granted*rss+master_charge(p)+limits['memoryMiB'],workerChargeMiB=rss,lastResizeAt=time.time(),idleCompacted=False)
+                own.update(runtimeMaxChildren=granted,costMiB=granted*rss+master_charge(p)+limits['memoryMiB'],workerChargeMiB=rss,lastResizeAt=time.time(),lastGrowAt=time.time(),idleCompacted=False)
+                own.pop('settleCostMiB',None)
                 atomic(lease,json.dumps(own));clear_elastic_demand(unit)
                 return {'ceiling':granted,'previous':current,'reasonDetail':'queued_demand_growth','liveGrowth':True}
             request(granted)
@@ -1135,7 +1314,7 @@ def admit(unit,children):
                 if dynamic and account_available>=minimum:
                     peers={x.name for x in lease_paths}|waiting_units()|{unit}
                     grant_ceiling=min(grant_ceiling,contention_ceiling(ceiling,relay['memoryMiB'],p,len(peers),rss=rss))
-                    atomic(ticket,json.dumps({'expires':deadline,'uid':actual_uid,'ceiling':grant_ceiling,'minimumMiB':minimum,'workerChargeMiB':rss}))
+                    atomic(ticket,json.dumps({'expires':deadline,'uid':actual_uid,'ceiling':grant_ceiling,'minimumMiB':minimum,'workerChargeMiB':rss,'weight':ceiling}))
             if time.monotonic()>=deadline:
                 minimum=rss+master_charge(p)+relay['memoryMiB']
                 reasons=[]
@@ -1190,13 +1369,55 @@ def connect_backend(unit, backend, start_lock, deadline=None):
                 return connect()
         finally:start_lock.release()
 
-def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve_mib=0):
-    """Fixed relays plus a bounded socket queue, all inside the existing account slice."""
+GATEWAY_TIMEOUT_HTML=(b'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    b'<meta name="robots" content="noindex, nofollow"><title>Request timed out</title></head>'
+    b'<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#faf9f7;color:#25252b;font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif">'
+    b'<main style="max-width:520px;padding:32px"><h1 style="font-size:28px;margin:0 0 12px">This page took too long.</h1>'
+    b'<p style="color:#6f6a70;margin:0">The site did not finish the request in time. Please try again in a moment.</p>'
+    b'<p style="color:#8b8180;font-size:12px;margin-top:24px">504 &middot; Gateway timeout</p></main></body></html>\n')
+
+# Response types that are long-lived by design (server-sent events, Connect/gRPC
+# streams, NDJSON, MJPEG). PHP flushes them piece by piece and keeps a worker.
+STREAM_CONTENT_TYPES=(b'text/event-stream',b'application/connect+',b'application/grpc',b'application/x-ndjson',b'multipart/x-mixed-replace')
+
+
+def fcgi_record(kind,rid,payload):
+    return struct.pack('!BBHHBB',1,kind,rid,len(payload),0,0)+payload
+
+
+def fcgi_page(rid,status,body,extra=b''):
+    """A complete FastCGI responder answer (STDOUT, end of STDOUT, END_REQUEST)."""
+    content=(b'Status: '+status+b'\r\nContent-Type: text/html; charset=utf-8\r\n'+extra+b'Cache-Control: no-store\r\n'
+        b'X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; frame-ancestors \'none\'\r\n\r\n'+body)
+    return b''.join(fcgi_record(6,rid,content[i:i+65535]) for i in range(0,len(content),65535))+fcgi_record(6,rid,b'')+fcgi_record(3,rid,b'\0'*8)
+
+
+def stream_response(head):
+    """True when the PHP response headers announce a long-lived stream."""
+    text=bytes(head).split(b'\r\n\r\n',1)[0].split(b'\n\n',1)[0].lower()
+    for line in text.replace(b'\r\n',b'\n').split(b'\n'):
+        name,_,value=line.partition(b':');name=name.strip();value=value.strip()
+        if name==b'content-type' and any(value.startswith(kind) for kind in STREAM_CONTENT_TYPES):return True
+        if name==b'x-accel-buffering' and value==b'no':return True
+    return False
+
+
+def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve_mib=0,upgrade_check_seconds=30):
+    """Fixed relays plus a bounded socket queue, all inside the existing account slice.
+
+    When the gateway script is replaced on disk (a deploy), the gateway retires at
+    the first moment with nothing in flight or queued; the kept listening socket
+    holds new connections for the gateway that systemd starts on the new code.
+    """
     listener.settimeout(1)
     pending=queue.Queue(maxsize=limits['queue']);lock=threading.Lock();start_lock=threading.Lock()
-    stopping=threading.Event();activity={'last':time.monotonic(),'active':0,'forwarded':0}
+    stopping=threading.Event();activity={'last':time.monotonic(),'active':0,'forwarded':0,'streams':0}
     dispatch=threading.Condition(lock);draining=False;regrant=None;rebalance_after=0;shrink_after=0;drain_deadline=0;dispatch_limit=1 if stop_backend else limits['workers']
+    settling=stop_backend  # A restarted proxy may inherit a lease that is still settling.
+    queue_wait=max(1,int(limits.get('queueWait',limits['timeout'])))
     footprint_after=0;footprint_uid=None
+    script=globals().get('__file__');script_identity=code_identity(script) if script else None
+    upgrade_check_after=time.monotonic()+max(.1,upgrade_check_seconds);upgrade_ready=False;upgrade_rejected=None
     footprint_match=re.fullmatch(r'wpiso-fpm-(php\d{2,3})-([a-z_][a-z0-9_-]*)\.service',unit)
     if footprint_match:
         try:footprint_uid=pwd.getpwnam(footprint_match[2]).pw_uid
@@ -1215,15 +1436,17 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
             header+=chunk
         version,kind,rid,length,padding,reserved=struct.unpack('!BBHHBB',header)
         if version!=1 or not rid:return
-        content=(b'Status: 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nRetry-After: 5\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; frame-ancestors \'none\'\r\n\r\n'+CAPACITY_BUSY_HTML)
-        def record(kind,payload):return struct.pack('!BBHHBB',1,kind,rid,len(payload),0,0)+payload
-        client.sendall(record(6,content)+record(6,b'')+record(3,b'\0'*8))
-    def handle(client,deadline,accepted):
-        forwarded=False
+        client.sendall(fcgi_page(rid,b'503 Service Unavailable',CAPACITY_BUSY_HTML,b'Retry-After: 5\r\n'))
+    def handle(client,queue_deadline,accepted):
+        forwarded=False;streaming=False;answered=False;rid=0;side='backend'
         try:
             with client:
-                if time.monotonic()>=deadline:
-                    diagnostic('queue_deadline',waitSeconds=round(time.monotonic()-accepted,3));unavailable(client);return
+                dispatched=time.monotonic()
+                if dispatched>=queue_deadline:
+                    diagnostic('queue_deadline',waitSeconds=round(dispatched-accepted,3));unavailable(client);return
+                # Run time starts at dispatch: time spent in this proxy's own queue
+                # is bounded by queueWait and never shortens the PHP run budget.
+                deadline=dispatched+limits['timeout']
                 # Retry only connection/startup BEFORE any request bytes are forwarded.
                 while True:
                     try:
@@ -1234,35 +1457,64 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
                             diagnostic('backend_unavailable',error=type(error).__name__);unavailable(client);return
                         time.sleep(min(2,max(0,deadline-time.monotonic())))
                 with upstream_connection as upstream:
-                    response_buffer=bytearray()
+                    response_buffer=bytearray();request_head=bytearray();head=bytearray();head_done=False
                     while time.monotonic()<deadline and not stopping.is_set():
                         ready,_,_=select.select([client,upstream],[],[],min(1,max(.001,deadline-time.monotonic())))
                         for source in ready:
                             remaining=max(.001,deadline-time.monotonic())
+                            side='client' if source is client else 'backend'
                             source.settimeout(min(5,remaining))
                             data=source.recv(65536)
                             if not data:return
                             target=upstream if source is client else client
+                            side='client' if target is client else 'backend'
                             target.settimeout(min(5,remaining));target.sendall(data)
                             if source is client:
+                                if len(request_head)<8:
+                                    request_head.extend(data[:8-len(request_head)])
+                                    if len(request_head)==8 and request_head[0]==1:rid=struct.unpack('!H',bytes(request_head[2:4]))[0]
                                 if not forwarded:
                                     with lock:activity['forwarded']+=1
                                 forwarded=True
                             else:
+                                answered=True
                                 response_buffer.extend(data)
                                 while len(response_buffer)>=8:
-                                    version,kind,rid,length,padding,reserved=struct.unpack('!BBHHBB',response_buffer[:8])
+                                    version,kind,record_id,length,padding,reserved=struct.unpack('!BBHHBB',response_buffer[:8])
                                     size=8+length+padding
                                     if len(response_buffer)<size:break
+                                    if kind==6 and not head_done:
+                                        head.extend(response_buffer[8:8+length])
+                                        if not length or b'\r\n\r\n' in head or b'\n\n' in head or len(head)>=16384:
+                                            head_done=True
+                                            if stream_response(head):
+                                                streaming=True
+                                                with lock:activity['streams']+=1
                                     del response_buffer[:size]
                                     if kind==3:return
-                    diagnostic('request_deadline',elapsedSeconds=round(time.monotonic()-accepted,3),forwarded=forwarded)
-                    # Never replay a submitted request or append a 503 to a partial response.
+                    diagnostic('request_deadline',elapsedSeconds=round(time.monotonic()-accepted,3),
+                        runSeconds=round(time.monotonic()-dispatched,3),forwarded=forwarded,streaming=streaming)
+                    # Never replay a submitted request or append to a partial ordinary
+                    # response. Nothing sent yet: answer 504. A live stream at a record
+                    # boundary: end it cleanly so the browser reconnects instead of
+                    # seeing a broken connection ("Can't connect").
+                    try:
+                        client.settimeout(2)
+                        if rid and not answered:
+                            client.sendall(fcgi_page(rid,b'504 Gateway Timeout',GATEWAY_TIMEOUT_HTML))
+                        elif rid and streaming and not response_buffer:
+                            client.sendall(fcgi_record(6,rid,b'')+fcgi_record(3,rid,b'\0'*8))
+                    except OSError:pass
         except (OSError,subprocess.TimeoutExpired) as error:
-            diagnostic('relay_io_error',error=type(error).__name__,forwarded=forwarded)
+            if side=='client' and isinstance(error,(BrokenPipeError,ConnectionResetError,ConnectionAbortedError)):
+                # Apache dropped the connection (the visitor left or Apache's own
+                # timeout fired). Not a PHP or capacity failure.
+                diagnostic('client_closed',error=type(error).__name__,forwarded=forwarded,streaming=streaming,answered=answered)
+            else:
+                diagnostic('relay_io_error',error=type(error).__name__,side=side,forwarded=forwarded,streaming=streaming)
         finally:
             with dispatch:
-                activity['active']-=1;activity['forwarded']-=int(forwarded)
+                activity['active']-=1;activity['forwarded']-=int(forwarded);activity['streams']-=int(streaming)
                 activity['last']=time.monotonic();dispatch.notify_all()
     def worker():
         while not stopping.is_set():
@@ -1302,18 +1554,30 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
                 try:
                     limit=runtime_dispatch_limit(unit,limits['workers'])
                     with dispatch:dispatch_limit=limit;dispatch.notify_all()
-                    with lock:demand=activity['active']+pending.qsize()
-                    plan=elastic_regrant_plan(unit,limits,demand)
+                    with lock:demand=activity['active']+pending.qsize();active_now=activity['active'];streams_now=activity['streams']
+                    if settling:
+                        try:
+                            released=settle_live_shrink(unit,limits,active_now)
+                            if released is None:settling=False
+                            elif released:diagnostic('runtime_grant_settled',releasedMiB=released)
+                        except (OSError,ValueError,KeyError,TypeError) as error:
+                            settling=False;diagnostic('runtime_settle_error',error=type(error).__name__)
+                    plan=elastic_regrant_plan(unit,limits,demand,active_now,streams_now)
                     if plan:
                         if plan.get('liveGrowth'):
                             with dispatch:dispatch_limit=runtime_dispatch_limit(unit,limits['workers']);dispatch.notify_all()
                             diagnostic('runtime_grant_grown',**plan)
+                        elif plan.get('liveShrink'):
+                            # The backend stays warm and the queue keeps moving: only
+                            # new dispatches wait until in-flight work is below the limit.
+                            with dispatch:dispatch_limit=runtime_dispatch_limit(unit,limits['workers']);dispatch.notify_all()
+                            settling=settling or bool(plan.get('settling'))
+                            diagnostic('runtime_grant_shrunk',**plan)
                         elif time.monotonic()>=shrink_after:
-                            # Rebalancing must not consume a whole client deadline while
-                            # an unforwarded/background PHP job prevents idle proof.
-                            # Retain the full charged grant and resume its queue if this
-                            # small, native-timeout-derived drain window expires.
-                            drain_budget=min(limits['timeout'],max(1,(limits['timeout']+19)//20))
+                            # Legacy (not relay-enforced) grant: a short, fixed drain
+                            # window. It no longer grows with the request timeout, so a
+                            # long PHP timeout cannot freeze the queue for minutes.
+                            drain_budget=max(1,min(limits['timeout'],live_sharing(policy(),'regrantDrainSeconds')))
                             with dispatch:draining=True;regrant=plan;drain_deadline=time.monotonic()+drain_budget
                             diagnostic('runtime_regrant_drain',drainBudgetSeconds=drain_budget,**plan)
                 except Exception as error:
@@ -1363,6 +1627,16 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
                     # Retain the conservative grant; an unknown state never releases
                     # memory reservations or forces a peer-driven cache eviction.
                     pressure=False;diagnostic('idle_compaction_unavailable',error=type(error).__name__)
+            if script_identity is not None and not draining:
+                if not upgrade_ready and time.monotonic()>=upgrade_check_after:
+                    upgrade_check_after=time.monotonic()+max(.1,upgrade_check_seconds)
+                    upgrade_ready,seen=code_upgrade_ready(script,script_identity,upgrade_rejected)
+                    if upgrade_ready:diagnostic('code_upgrade_pending')
+                    elif seen not in (None,script_identity,upgrade_rejected):
+                        upgrade_rejected=seen;diagnostic('code_upgrade_blocked',error='compile')
+                # Nothing can be dequeued before the next accept, so quiescent still holds.
+                if upgrade_ready and quiescent and (not stop_backend or backend_drained(unit,backend)):
+                    diagnostic('code_upgrade_retire');return
             reason=None if draining else idle_retirement_reason(elapsed,int(idle),quiescent,pressure,available,host_reserve_mib)
             if reason and stop_backend and has_lease and not backend_drained(unit,backend):
                 reason=None  # Relay completion does not prove post-response PHP finished.
@@ -1374,7 +1648,7 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
             try:client,_=listener.accept()
             except socket.timeout:
                 continue
-            accepted=time.monotonic();deadline=accepted+limits['timeout']
+            accepted=time.monotonic();deadline=accepted+queue_wait
             with lock:activity['last']=accepted
             # Apply backpressure; waiting requests never allocate a thread each.
             try:
@@ -1412,6 +1686,7 @@ def serve_proxy(listener,unit,backend,idle,limits,stop_backend=True,host_reserve
 def fastcgi_proxy(unit,backend,idle,children=None,backlog=None,request_timeout=None):
     match=re.fullmatch(r'wpiso-fpm-(php\d{2,3})-([a-z_][a-z0-9_-]*)\.service',unit)
     if not match:raise ValueError('Invalid backend')
+    relay_budget=None
     if children is None:
         # Backwards-compatible invocation for older unit files; read the managed native copy.
         pool=(BASE/match[1]/(match[2]+'.conf')).read_text()
@@ -1419,7 +1694,15 @@ def fastcgi_proxy(unit,backend,idle,children=None,backlog=None,request_timeout=N
         value=re.search(r'^\s*listen.backlog\s*=\s*(\d+)',pool,re.M)
         backlog=value[1] if value else 511
         request_timeout=request_seconds(pool,policy().get('requestTimeoutSeconds',120))
+    else:
+        # write_pool() already passes the relay budget (native timeout minus its
+        # safety margin). Applying proxy_limits() to it again cut every request
+        # a second time (120 s native -> 114 -> 108 s).
+        relay_budget=int(request_timeout)
     limits=proxy_limits(children,backlog,request_timeout)
+    if relay_budget is not None:limits['timeout']=max(1,relay_budget)
+    # Waiting in this proxy's own queue is bounded separately from run time.
+    limits['queueWait']=max(1,min(limits['timeout'],int(live_sharing(policy(),'queueWaitSeconds'))))
     directory=RUN/'elastic-proxies';directory.mkdir(mode=0o700,exist_ok=True);marker=directory/unit
     pid=os.getpid();start=pathlib.Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()[19]
     atomic(marker,json.dumps({'protocol':1,'pid':pid,'startTicks':start}))
@@ -2055,10 +2338,39 @@ def heal_environment(version):
             pass
 
 
+def config_read_only():
+    """True when this process sees /etc/webuzo-isolation on a read-only mount.
+
+    logrotate.service runs with ProtectSystem=full, so the postrotate
+    `/etc/init.d/php-fpmXX reload` of a weekly rotation cannot write pool,
+    unit or staging files there and used to fail the whole logrotate run.
+    """
+    try:return bool(os.statvfs(BASE).f_flag&os.ST_RDONLY)
+    except (OSError,AttributeError):return False
+
+
+def running_in_unit(name):
+    """Is this process inside the cgroup of systemd unit `name`?"""
+    try:
+        with open('/proc/self/cgroup') as handle:
+            return handle.read().strip().split('::')[-1].rsplit('/',1)[-1]==name
+    except OSError:return False
+
+
 def action(version,command):
     unit='wpiso-manager-'+version+'.service'
     if not is_managed(version):
         raise RuntimeError('PHP version ' + version + ' is not onboarded in isolation. Run webuzo-isolation.py onboard ' + version + ' first.')
+    bridge='php-fpm'+version[3:]+'.service'
+    if command=='reload' and config_read_only() and not running_in_unit(bridge):
+        # Hand the very same reload to the bridge unit, which systemd runs outside
+        # the caller's sandbox. Inside the bridge's own ExecReload this never
+        # delegates again.
+        result=execute(['systemctl','reload',bridge],False,timeout=150)
+        if result.returncode:
+            raise RuntimeError('Delegated PHP reload failed: '+bridge+': '+(result.stderr or result.stdout or '')[-400:])
+        print(version+': reload delegated to '+bridge)
+        return
     heal_fn = globals().get('heal_environment')
     if callable(heal_fn):
         try: heal_fn(version)

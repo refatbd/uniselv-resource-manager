@@ -28,6 +28,9 @@ sys.path.insert(0, str(ROOT / 'agent'))
 import openswoole_manager as om
 import schema
 from ipc_server import IpcRequestHandler
+from _resman_test_support import sandbox_agent_modules
+
+sandbox_agent_modules()
 
 
 class _FakeCollector:
@@ -344,7 +347,10 @@ class OpenSwooleGovernanceTests(unittest.TestCase):
             }
         }
         fake_proc = mock.Mock(returncode=0, stdout='1\n', stderr='')
+        fake_isolation = self.base / 'webuzo-isolation.py'
+        fake_isolation.write_text('# isolation helper\n')
         with mock.patch.object(om, 'discover_php_versions', return_value=fake_matrix), \
+             mock.patch.object(om, 'ISOLATION_SCRIPT', fake_isolation), \
              mock.patch.object(om.shutil, 'which', side_effect=lambda b: f'/usr/bin/{b}'), \
              mock.patch.object(om.subprocess, 'run', return_value=fake_proc):
             diag = om.run_openswoole_readiness_check(self.db_path)

@@ -1,4 +1,6 @@
 """Tests for WebSocket Relay, TLS client tool governance and the PHP 8.5 readiness entry."""
+import _resman_test_support  # noqa: F401  (refuses to run as root)
+import os
 import pathlib
 import sqlite3
 import tempfile
@@ -9,7 +11,11 @@ from test_feature_prefs import make_db, grant  # also stubs pwd/grp/fcntl on Win
 
 import extra_features as xf
 import feature_prefs
+import openssl_runtime  # noqa: F401  (imported lazily by extra_features; sandboxed below)
 import platform_manager
+from _resman_test_support import sandbox_agent_modules
+
+sandbox_agent_modules()
 
 
 class FakeCollector:
@@ -216,24 +222,113 @@ class TlsClientTests(unittest.TestCase):
         self.assertIn('v0.9.5', ver)
         self.assertEqual(name, 'curl-impersonate-v0.9.5.x86_64-linux-gnu.tar.gz')
 
+    def fake_release(self, files):
+        """A _download_limited stand-in that writes a real tar.gz of *files*."""
+        import hashlib
+        import io
+        import tarfile
+
+        def build():
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode='w:gz') as tf:
+                for name, data in files.items():
+                    info = tarfile.TarInfo(f'curl-impersonate/{name}')
+                    info.size = len(data)
+                    info.mode = 0o755
+                    tf.addfile(info, io.BytesIO(data))
+            return buf.getvalue()
+        payload = build()
+
+        def download(url, path, limit=xf.TLS_MAX_DOWNLOAD_BYTES):
+            pathlib.Path(path).write_bytes(payload)
+            return hashlib.sha256(payload).hexdigest()
+        return download, hashlib.sha256(payload).hexdigest()
+
+    def sandbox(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        root = pathlib.Path(td.name)
+        (root / 'bin').mkdir()
+        return str(root / 'opt' / 'curl-impersonate'), str(root / 'bin')
+
     def test_install_and_uninstall_lifecycle(self):
         db = make_db()
-        res = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='https://example.com/curl-impersonate.tar.gz')
-        self.assertTrue(res['success'])
-        self.assertTrue(res['managed_installed'])
-        self.assertTrue(res['globally_enabled'])
-        self.assertEqual(res['source_url'], 'https://example.com/curl-impersonate.tar.gz')
+        install_root, bin_dir = self.sandbox()
+        download, digest = self.fake_release({'curl_chrome131': b'#!/bin/sh\necho 131\n', 'README': b'docs'})
+        with mock.patch.object(xf, '_download_limited', side_effect=download), \
+             mock.patch.object(xf, '_published_tls_sha256', return_value=('', '')), \
+             mock.patch.object(xf, 'sync_tls_permissions', return_value=None), \
+             mock.patch.object(xf, 'tls_health', return_value=[]):
+            res = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='https://example.com/curl-impersonate.tar.gz',
+                                             install_root=install_root, bin_dir=bin_dir)
+            self.assertTrue(res['success'], res)
+            self.assertTrue(res['managed_installed'])
+            self.assertTrue(res['globally_enabled'])
+            self.assertEqual(res['source_url'], 'https://example.com/curl-impersonate.tar.gz')
+            if os.name != 'nt':
+                self.assertEqual(os.path.realpath(os.path.join(bin_dir, 'curl_chrome131')),
+                                 os.path.realpath(os.path.join(install_root, 'curl_chrome131')))
+                self.assertEqual(res['installed_sha256'], digest)
+                self.assertEqual(res['checksum'], 'unverified')
 
-        # Clearing source_url should revert to auto-resolve
-        with mock.patch.object(xf, '_resolve_tlsclient_download', return_value=('https://example.com/auto.tar.gz', 'v1.0', 'auto.tar.gz')):
-            res2 = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='')
-        self.assertTrue(res2['success'])
-        self.assertEqual(res2['source_url'], '')
+            # Clearing source_url should revert to auto-resolve
+            with mock.patch.object(xf, '_resolve_tlsclient_download', return_value=('https://example.com/auto.tar.gz', 'v1.0', 'auto.tar.gz')):
+                res2 = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='', install_root=install_root, bin_dir=bin_dir)
+            self.assertTrue(res2['success'], res2)
+            self.assertEqual(res2['source_url'], '')
 
-        res3 = xf.uninstall_tlsclient_tools(FakeCollector(), db, 'admin')
+            res3 = xf.uninstall_tlsclient_tools(FakeCollector(), db, 'admin')
         self.assertTrue(res3['success'])
         self.assertFalse(res3['managed_installed'])
         self.assertFalse(res3['globally_enabled'])
+
+    @unittest.skipIf(os.name == 'nt', 'the real install path needs POSIX symlinks')
+    def test_checksum_mismatch_changes_nothing(self):
+        db = make_db()
+        install_root, bin_dir = self.sandbox()
+        os.makedirs(install_root)
+        pathlib.Path(install_root, 'curl_chrome120').write_text('old')
+        download, digest = self.fake_release({'curl_chrome131': b'new'})
+        with mock.patch.object(xf, '_download_limited', side_effect=download), \
+             mock.patch.object(xf, 'sync_tls_permissions', return_value=None):
+            res = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='https://example.com/x.tar.gz',
+                                             install_root=install_root, bin_dir=bin_dir, sha256='0' * 64)
+        self.assertFalse(res['success'])
+        self.assertIn('SHA-256 mismatch', res['error'])
+        self.assertEqual(os.listdir(install_root), ['curl_chrome120'])
+        self.assertEqual(os.listdir(os.path.dirname(install_root)), ['curl-impersonate'])
+
+    @unittest.skipIf(os.name == 'nt', 'the real install path needs POSIX symlinks')
+    def test_pinned_checksum_and_foreign_links(self):
+        db = make_db()
+        install_root, bin_dir = self.sandbox()
+        foreign = os.path.join(os.path.dirname(bin_dir), 'other-package-curl_chrome131')
+        pathlib.Path(foreign).write_text('#!/bin/sh\n')
+        os.symlink(foreign, os.path.join(bin_dir, 'curl_chrome131'))
+        pathlib.Path(bin_dir, 'curl_firefox133').write_text('a real file of another package')
+        download, digest = self.fake_release({'curl_chrome131': b'a', 'curl_firefox133': b'b', 'curl_safari180': b'c'})
+        with mock.patch.object(xf, '_download_limited', side_effect=download), \
+             mock.patch.object(xf, 'sync_tls_permissions', return_value=None), \
+             mock.patch.object(xf, 'tls_health', return_value=[]):
+            res = xf.install_tlsclient_tools(FakeCollector(), db, 'admin', source_url='https://example.com/x.tar.gz',
+                                             install_root=install_root, bin_dir=bin_dir, sha256='SHA256:' + digest.upper())
+        self.assertTrue(res['success'], res)
+        self.assertEqual(res['checksum'], 'pinned')
+        self.assertEqual(os.readlink(os.path.join(bin_dir, 'curl_chrome131')), foreign)       # left alone
+        self.assertEqual(pathlib.Path(bin_dir, 'curl_firefox133').read_text(), 'a real file of another package')
+        self.assertTrue(os.path.islink(os.path.join(bin_dir, 'curl_safari180')))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(install_root))), ['curl-impersonate'])  # no stage/backup left
+
+    def test_checksum_helpers(self):
+        self.assertEqual(xf._normalize_sha256('sha256:' + 'AB' * 32), 'ab' * 32)
+        with self.assertRaises(ValueError):
+            xf._normalize_sha256('1234')
+        listing = f"{'a' * 64}  curl-impersonate-v1.x86_64-linux-gnu.tar.gz\n{'b' * 64} *other.tar.gz\n"
+        self.assertEqual(xf._parse_checksum_text(listing, 'other.tar.gz'), 'b' * 64)
+        self.assertEqual(xf._parse_checksum_text('c' * 64 + '\n', 'anything.tar.gz'), 'c' * 64)
+        self.assertEqual(xf._parse_checksum_text(listing, 'missing.tar.gz'), '')
+        with self.assertRaises(ValueError):
+            xf._resolve_tlsclient_download('http://example.com/plain.tar.gz')
 
 
 class Php85ReadinessTests(unittest.TestCase):
@@ -273,6 +368,16 @@ class Php85ReadinessTests(unittest.TestCase):
 
     def test_multi_openssl_manager_admin_and_enduser(self):
         db = make_db()
+        lib = openssl_runtime.ROOT / '3.5.10' / 'lib'   # sandboxed by sandbox_agent_modules()
+        lib.mkdir(parents=True, exist_ok=True)
+        for name in ('libssl.so.3', 'libcrypto.so.3'):
+            (lib / name).write_bytes(b'')
+        systemctl = mock.patch.object(openssl_runtime.subprocess, 'run', return_value=mock.Mock(returncode=3, stdout='', stderr=''))
+        systemctl.start()
+        self.addCleanup(systemctl.stop)
+        versions = mock.patch.object(xf, '_openssl_php_list', return_value=['php84', 'php85'])
+        versions.start()
+        self.addCleanup(versions.stop)
         res = xf.set_openssl_unit_override(FakeCollector(), db, 'admin', 'alice', 'php84', '3.5.10', is_admin=True)
         self.assertTrue(res['success'])
         self.assertEqual(res['accounts'][0]['overrides']['php84'], '3.5.10')

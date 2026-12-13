@@ -1,4 +1,5 @@
 """Regression tests for Laravel site profiles and safe SQLite restores."""
+import _resman_test_support  # noqa: F401  (refuses to run as root)
 import gzip
 import json
 import pathlib

@@ -1,4 +1,5 @@
 """Unit & security tests for Autonomous Webuzo Default PHP OS Symlink Governance."""
+import _resman_test_support  # noqa: F401  (refuses to run as root)
 import os
 import pathlib
 import sys

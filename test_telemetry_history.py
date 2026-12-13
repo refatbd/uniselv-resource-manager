@@ -1,3 +1,4 @@
+import _resman_test_support  # noqa: F401  (refuses to run as root)
 import sqlite3
 import sys
 import tempfile

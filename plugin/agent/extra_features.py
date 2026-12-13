@@ -16,6 +16,7 @@ Nothing here installs software or accepts free-form Apache directives from custo
 """
 from __future__ import annotations
 
+import errno
 import glob
 import hashlib
 import json
@@ -26,6 +27,7 @@ import shutil
 import socket
 import sqlite3
 import ssl
+import struct
 import subprocess
 import time
 from contextlib import closing
@@ -649,6 +651,55 @@ def _first_line(cmd: List[str], timeout: int = 8) -> Tuple[bool, str]:
         return False, str(exc)[:200]
 
 
+ACL_USER_TAG = 0x02
+ACL_MASK_TAG = 0x10
+ACL_RX = 0o5
+
+
+def _acl_entries(path: str) -> Optional[Dict[str, Any]]:
+    """Named-user entries ({uid: perms}) and the mask of a file's POSIX access ACL.
+
+    Read straight from the system.posix_acl_access xattr, so checking 50 tool
+    files costs no process at all. None when the ACL cannot be read (the caller
+    then applies setfacl as before).
+    """
+    try:
+        raw = os.getxattr(path, 'system.posix_acl_access')
+    except AttributeError:
+        return None
+    except OSError as error:
+        # ENODATA: no extended ACL on the file, so no named-user entries.
+        return {'users': {}, 'mask': None} if error.errno == getattr(errno, 'ENODATA', 61) else None
+    if len(raw) < 4 or (len(raw) - 4) % 8:
+        return None
+    users: Dict[int, int] = {}
+    mask = None
+    for offset in range(4, len(raw), 8):
+        tag, perm, ident = struct.unpack_from('<HHI', raw, offset)
+        if tag == ACL_USER_TAG:
+            users[ident] = perm
+        elif tag == ACL_MASK_TAG:
+            mask = perm
+    return {'users': users, 'mask': mask}
+
+
+def _acl_needs_change(acl: Optional[Dict[str, Any]], uid: Optional[int], allowed: bool) -> bool:
+    if acl is None or uid is None:
+        return True
+    current = acl['users'].get(uid)
+    if allowed:
+        return current != ACL_RX or acl['mask'] is None or (acl['mask'] & ACL_RX) != ACL_RX
+    return current is not None
+
+
+def _uid_of(username: str) -> Optional[int]:
+    try:
+        import pwd
+        return pwd.getpwnam(username).pw_uid
+    except (ImportError, KeyError):
+        return None
+
+
 def sync_tls_permissions(collector: Any, db_path: str) -> Dict[str, Any]:
     """Group + mode + per-account ACLs, like Chrome: only permitted accounts can run the tools."""
     settings = _settings(db_path)
@@ -658,21 +709,39 @@ def sync_tls_permissions(collector: Any, db_path: str) -> Dict[str, Any]:
     users = _users(collector)
     synced = []
     if os.name != 'nt':
-        subprocess.run(['groupadd', '-f', TLS_GROUP], capture_output=True, timeout=10)
+        try:
+            import grp
+            group_id: Optional[int] = grp.getgrnam(TLS_GROUP).gr_gid
+        except (ImportError, KeyError):
+            subprocess.run(['groupadd', '-f', TLS_GROUP], capture_output=True, timeout=10)
+            group_id = None
+        mode = 0o750 if globally_on else 0o700
         for b in targets:
             try:
-                subprocess.run(['chgrp', TLS_GROUP, b], capture_output=True, timeout=10)
-                os.chmod(b, 0o750 if globally_on else 0o700)
+                info = os.stat(b)
+                if group_id is None or info.st_gid != group_id:
+                    subprocess.run(['chgrp', TLS_GROUP, b], capture_output=True, timeout=10)
+                if (info.st_mode & 0o7777) != mode:
+                    os.chmod(b, mode)
             except OSError:
                 pass
+    # This runs every drift check (5 min). Only entries that differ are changed:
+    # unconditionally it was one setfacl per account per tool file (~1,500
+    # processes for 50 curl-impersonate files and 30 accounts).
+    acls = {b: _acl_entries(b) for b in targets} if os.name != 'nt' else {}
+    changed = 0
     for uname in sorted(users):
         allowed = globally_on and bool(pm.get_user_platform_permissions(db_path, uname).get(TLSCLIENT_KEY))
         if os.name != 'nt':
+            uid = _uid_of(uname)
             for b in targets:
+                if not _acl_needs_change(acls.get(b), uid, allowed):
+                    continue
                 subprocess.run(['setfacl', '-m' if allowed else '-x', f'u:{uname}:rx' if allowed else f'u:{uname}', b],
                                capture_output=True, timeout=10)
+                changed += 1
         synced.append({'username': uname, 'allowed': allowed})
-    return {'success': True, 'globally_enabled': globally_on, 'binaries': targets, 'users': synced}
+    return {'success': True, 'globally_enabled': globally_on, 'binaries': targets, 'users': synced, 'aclChanges': changed}
 
 
 def tls_health(db_path: str) -> List[Dict[str, Any]]:
@@ -720,8 +789,8 @@ def _resolve_tlsclient_download(source_url: str = '') -> Tuple[str, str, str]:
     import urllib.request
     src = (source_url or '').strip()
     if src:
-        if not re.match(r'^https?://[^\s\'"<>]+$', src, re.IGNORECASE):
-            raise ValueError('Source URL must be a valid http(s) URL.')
+        if not re.match(r'^https://[^\s\'"<>]+$', src, re.IGNORECASE):
+            raise ValueError('Source URL must be a valid https:// URL (plain http cannot be verified in transit).')
         name = src.rstrip('/').split('/')[-1].split('?')[0] or 'custom-tls-client'
         return src, 'custom', name
 
@@ -786,16 +855,122 @@ def _safe_extract_tar(archive_path: str, dest_dir: str) -> None:
                 link_target = os.path.abspath(os.path.join(os.path.dirname(target), member.linkname)) if not os.path.isabs(member.linkname) else os.path.abspath(member.linkname)
                 if not (link_target == dest_abs or link_target.startswith(dest_abs + os.sep)):
                     raise ValueError(f'Unsafe archive symlink target: {member.linkname}')
-        tf.extractall(dest_abs)
+        if hasattr(tarfile, 'data_filter'):
+            tf.extractall(dest_abs, filter='data')  # No device nodes, setuid bits or absolute links.
+        else:
+            tf.extractall(dest_abs)
+
+
+TLS_MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024
+TLS_CHECKSUM_FILES = ('{asset}.sha256', '{asset}.sha256sum', 'sha256sums.txt', 'SHA256SUMS', 'SHA256SUMS.txt', 'checksums.txt')
+SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
+
+
+def _normalize_sha256(value: Any) -> str:
+    text = str(value or '').strip().lower()
+    if text.startswith('sha256:'):
+        text = text[7:].strip()
+    if text and not SHA256_RE.match(text):
+        raise ValueError('SHA-256 must be 64 hexadecimal characters.')
+    return text
+
+
+def _parse_checksum_text(text: str, asset_name: str) -> str:
+    """Find the SHA-256 for asset_name in a sha256sum-style or single-hash file."""
+    single = []
+    for line in text.splitlines():
+        parts = line.strip().replace('*', ' ').split()
+        hashes = [p.lower() for p in parts if SHA256_RE.match(p.lower())]
+        if not hashes:
+            continue
+        names = [os.path.basename(p) for p in parts if not SHA256_RE.match(p.lower())]
+        if asset_name in names:
+            return hashes[0]
+        if not names:
+            single.append(hashes[0])
+    return single[0] if len(single) == 1 else ''
+
+
+def _published_tls_sha256(dl_url: str, asset_name: str) -> Tuple[str, str]:
+    """Best effort: a checksum file published next to a GitHub release asset."""
+    import urllib.request
+    match = re.match(r'^(https://github\.com/[^/]+/[^/]+/releases/download/[^/]+/)[^/]+$', dl_url)
+    if not match:
+        return '', ''
+    for pattern in TLS_CHECKSUM_FILES:
+        name = pattern.format(asset=asset_name)
+        req = urllib.request.Request(match.group(1) + name, headers={'User-Agent': 'UniSelv-Resource-Manager/1.0'})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                text = resp.read(256 * 1024).decode('utf-8', 'replace')
+        except Exception:
+            continue
+        found = _parse_checksum_text(text, asset_name)
+        if found:
+            return found, name
+    return '', ''
+
+
+def _download_limited(url: str, path: str, limit: int = TLS_MAX_DOWNLOAD_BYTES) -> str:
+    """Download over HTTPS into path with a size cap; return the SHA-256 hex digest."""
+    import hashlib
+    import urllib.request
+    digest = hashlib.sha256()
+    total = 0
+    req = urllib.request.Request(url, headers={'User-Agent': 'UniSelv-Resource-Manager/1.0'})
+    with urllib.request.urlopen(req, timeout=90) as resp, open(path, 'wb') as fh:
+        final = str(getattr(resp, 'geturl', lambda: url)() or url)
+        if not final.lower().startswith('https://'):
+            raise ValueError('Download was redirected away from HTTPS.')
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError(f'Download is larger than {limit // (1024 * 1024)} MiB.')
+            digest.update(chunk)
+            fh.write(chunk)
+    return digest.hexdigest()
+
+
+def _tls_link_is_ours(link_path: str, install_root: str, managed: List[str]) -> bool:
+    if link_path in managed:
+        return True
+    try:
+        target = os.readlink(link_path)
+    except OSError:
+        return False
+    target = os.path.abspath(os.path.join(os.path.dirname(link_path), target))
+    root = os.path.abspath(install_root)
+    return target == root or target.startswith(root + os.sep)
 
 
 def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url: Optional[str] = None,
                             install_root: str = '/opt/curl-impersonate',
-                            bin_dir: str = '/usr/local/bin') -> Dict[str, Any]:
-    """Download and install TLS client tools dynamically (auto-resolved latest release or custom URL)."""
+                            bin_dir: str = '/usr/local/bin', sha256: Optional[str] = None) -> Dict[str, Any]:
+    """Download, verify and atomically install TLS client tools.
+
+    * HTTPS only, size-capped download, SHA-256 computed while downloading.
+    * Verified against the admin's pinned SHA-256, else a checksum file published
+      with the GitHub release; a mismatch aborts before anything changes.
+    * The new tree is prepared in a staging directory next to install_root and
+      swapped in with renames, so tools in use (e.g. curl_chrome154) never
+      disappear mid-update; a failed swap restores the previous version.
+    * Only links that already point into install_root (or that the plugin made)
+      are replaced; links of other software in bin_dir are left alone.
+    """
     import shutil
     import tempfile
-    import urllib.request
+
+    try:
+        if sha256 is not None:
+            pinned = _normalize_sha256(sha256)
+            _save_setting(db_path, 'platform_tlsclient_sha256', pinned)
+        else:
+            pinned = _normalize_sha256(_settings(db_path).get('platform_tlsclient_sha256', ''))
+    except ValueError as e:
+        return {'success': False, 'error': str(e)}
 
     if source_url is not None:
         src = str(source_url).strip()
@@ -817,13 +992,20 @@ def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url
         out.update({'message': f'Installed {version_label} ({asset_name}) [simulated on Windows].', 'download_url': dl_url})
         return out
 
+    install_root = os.path.abspath(install_root)
+    parent = os.path.dirname(install_root)
+    previous_managed = _managed_tls_files(db_path)
     tmp_dir = tempfile.mkdtemp(prefix='uniselv-tls-')
-    managed: List[str] = []
+    stage = f'{install_root}.new-{os.getpid()}'
+    backup = f'{install_root}.old-{os.getpid()}'
+    swapped = False
     try:
-        dl_path = os.path.join(tmp_dir, asset_name)
-        req = urllib.request.Request(dl_url, headers={'User-Agent': 'UniSelv-Resource-Manager/1.0'})
-        with urllib.request.urlopen(req, timeout=90) as resp, open(dl_path, 'wb') as fh:
-            shutil.copyfileobj(resp, fh)
+        dl_path = os.path.join(tmp_dir, os.path.basename(asset_name) or 'download')
+        actual = _download_limited(dl_url, dl_path)
+        expected, source = (pinned, 'pinned') if pinned else _published_tls_sha256(dl_url, asset_name)
+        if expected and actual != expected:
+            raise ValueError(f'SHA-256 mismatch ({source}): expected {expected}, downloaded {actual}. Nothing was changed.')
+        verification = 'pinned' if pinned else ('release:' + source if expected else 'unverified')
 
         low = asset_name.lower()
         extract_dir = os.path.join(tmp_dir, 'extracted')
@@ -831,7 +1013,7 @@ def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url
         if low.endswith(('.tar.gz', '.tgz', '.tar.xz', '.txz', '.tar.bz2')):
             _safe_extract_tar(dl_path, extract_dir)
         else:
-            shutil.copy2(dl_path, os.path.join(extract_dir, asset_name))
+            shutil.copy2(dl_path, os.path.join(extract_dir, os.path.basename(asset_name)))
 
         _ensure_tls_group()
         try:
@@ -840,34 +1022,46 @@ def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url
         except Exception:
             gid = 0
 
-        if os.path.exists(install_root):
-            shutil.rmtree(install_root, ignore_errors=True)
-        os.makedirs(install_root, mode=0o755, exist_ok=True)
-        os.chown(install_root, 0, gid)
-
-        # Copy extracted tree into install_root
+        os.makedirs(parent, mode=0o755, exist_ok=True)
+        for leftover in (stage, backup):
+            if os.path.lexists(leftover):
+                shutil.rmtree(leftover, ignore_errors=True)
+        os.makedirs(stage, mode=0o755)
+        as_root = os.geteuid() == 0
+        if as_root:
+            os.chown(stage, 0, gid)
         entries = os.listdir(extract_dir)
         src_tree = os.path.join(extract_dir, entries[0]) if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])) else extract_dir
+        tools = 0
         for root_p, dirs, files in os.walk(src_tree):
             rel = os.path.relpath(root_p, src_tree)
-            dst_dir = install_root if rel == '.' else os.path.join(install_root, rel)
+            dst_dir = stage if rel == '.' else os.path.join(stage, rel)
             os.makedirs(dst_dir, mode=0o755, exist_ok=True)
-            os.chown(dst_dir, 0, gid)
+            if as_root:
+                os.chown(dst_dir, 0, gid)
             for fname in files:
                 sfile = os.path.join(root_p, fname)
                 dfile = os.path.join(dst_dir, fname)
                 if os.path.islink(sfile):
-                    if os.path.lexists(dfile):
-                        os.unlink(dfile)
                     os.symlink(os.readlink(sfile), dfile)
-                else:
-                    shutil.copy2(sfile, dfile)
-                    is_exec = os.access(sfile, os.X_OK) or bool(TLS_NAME_RE.match(fname))
+                    continue
+                shutil.copy2(sfile, dfile)
+                is_exec = os.access(sfile, os.X_OK) or bool(TLS_NAME_RE.match(fname))
+                if as_root:
                     os.chown(dfile, 0, gid)
-                    os.chmod(dfile, 0o750 if is_exec else 0o644)
+                os.chmod(dfile, 0o750 if is_exec else 0o644)
+                tools += int(bool(TLS_NAME_RE.match(fname)) and is_exec)
+        if not tools:
+            raise ValueError('The download contains no curl-impersonate style tools (curl_chrome*, curl_firefox*, ...).')
 
-        # Link matching TLS binaries into bin_dir
+        # Swap: two renames on one filesystem. Paths of running tools stay valid.
+        if os.path.lexists(install_root):
+            os.rename(install_root, backup)
+        os.rename(stage, install_root)
+        swapped = True
+
         os.makedirs(bin_dir, exist_ok=True)
+        managed: List[str] = []
         linked_count = 0
         for root_p, _, files in os.walk(install_root):
             for fname in sorted(files):
@@ -877,27 +1071,61 @@ def install_tlsclient_tools(collector: Any, db_path: str, actor: str, source_url
                 if not os.path.isfile(fpath) or not os.access(fpath, os.X_OK):
                     continue
                 link_path = os.path.join(bin_dir, fname)
-                if os.path.lexists(link_path) and os.path.islink(link_path):
-                    os.unlink(link_path)
-                if not os.path.exists(link_path):
+                if os.path.islink(link_path):
+                    if not _tls_link_is_ours(link_path, install_root, previous_managed):
+                        continue  # Another package owns this name.
+                    if os.path.realpath(link_path) == os.path.realpath(fpath):
+                        managed.append(link_path)
+                        continue
+                    temp_link = f'{link_path}.uniselv-new'
+                    if os.path.lexists(temp_link):
+                        os.unlink(temp_link)
+                    os.symlink(fpath, temp_link)
+                    os.replace(temp_link, link_path)
+                elif os.path.lexists(link_path):
+                    continue  # A real file of another package: never overwritten.
+                else:
                     os.symlink(fpath, link_path)
-                    managed.append(link_path)
-                    linked_count += 1
+                managed.append(link_path)
+                linked_count += 1
+        # Links from the previous version whose tool no longer exists.
+        for old in previous_managed:
+            if old in managed or not old.startswith(bin_dir.rstrip('/') + '/'):
+                continue
+            if os.path.islink(old) and _tls_link_is_ours(old, install_root, []) and not os.path.exists(old):
+                os.unlink(old)
         managed.append(install_root)
+        if os.path.lexists(backup):
+            shutil.rmtree(backup, ignore_errors=True)
 
         _save_setting(db_path, 'platform_tlsclient_managed_files', json.dumps(managed))
         _save_setting(db_path, 'platform_tlsclient_installed_version', version_label)
+        _save_setting(db_path, 'platform_tlsclient_installed_sha256', actual)
+        _save_setting(db_path, 'platform_tlsclient_checksum', verification)
         _save_setting(db_path, 'platform_tlsclient_enabled', '1')
         pm._record_audit(db_path, actor, 'install_tlsclient_tools', 'server',
-                         {'version': version_label, 'url': dl_url, 'linked': linked_count})
+                         {'version': version_label, 'url': dl_url, 'linked': linked_count,
+                          'sha256': actual, 'checksum': verification})
         sync_tls_permissions(collector, db_path)
         out = get_admin_tlsclient(collector, db_path)
-        out.update({'message': f'Installed {version_label} ({linked_count} tool(s) linked).', 'download_url': dl_url})
+        note = '' if expected else ' No published checksum was found; pin a SHA-256 to verify future updates.'
+        out.update({'message': f'Installed {version_label} ({len(managed) - 1} tool(s) linked, checksum: {verification}).{note}',
+                    'download_url': dl_url})
         return out
     except Exception as e:
+        if swapped and os.path.lexists(backup):
+            try:
+                failed = f'{install_root}.failed-{os.getpid()}'
+                os.rename(install_root, failed)
+                os.rename(backup, install_root)
+                shutil.rmtree(failed, ignore_errors=True)
+            except OSError:
+                pass
         return {'success': False, 'error': f'TLS client install failed: {e}'}
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+        if os.path.lexists(stage):
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def uninstall_tlsclient_tools(collector: Any, db_path: str, actor: str) -> Dict[str, Any]:
@@ -918,7 +1146,8 @@ def uninstall_tlsclient_tools(collector: Any, db_path: str, actor: str) -> Dict[
                     removed += 1
             except Exception:
                 pass
-        if os.path.isdir('/opt/curl-impersonate'):
+        # Only a tree the plugin installed itself is removed (a manual install stays).
+        if '/opt/curl-impersonate' in managed and os.path.isdir('/opt/curl-impersonate'):
             shutil.rmtree('/opt/curl-impersonate', ignore_errors=True)
     _save_setting(db_path, 'platform_tlsclient_managed_files', '[]')
     _save_setting(db_path, 'platform_tlsclient_installed_version', '')
@@ -945,6 +1174,9 @@ def get_admin_tlsclient(collector: Any, db_path: str) -> Dict[str, Any]:
             'managed_installed': bool(managed),
             'installed_version': settings.get('platform_tlsclient_installed_version', ''),
             'source_url': settings.get('platform_tlsclient_source_url', ''),
+            'pinned_sha256': settings.get('platform_tlsclient_sha256', ''),
+            'installed_sha256': settings.get('platform_tlsclient_installed_sha256', ''),
+            'checksum': settings.get('platform_tlsclient_checksum', ''),
             'detected_arch': _detect_tls_arch(),
             'binaries': tls_health(db_path), 'user_matrix': matrix}
 
@@ -999,7 +1231,7 @@ def test_tlsclient(collector: Any, db_path: str, username: str, path: str = '', 
         return {'success': True, 'path': path, 'output': 'tls=TLSv1.3\nhttp=http/2', 'duration_sec': 0.2}
     is_curl = os.path.basename(path).startswith('curl')
     args = [path, '-s', '--max-time', '12', TLS_TEST_URL] if is_curl else [path, TLS_TEST_URL]
-    cmd = args if is_admin and username in ('', 'root') else ['runuser', '-u', username, '--', *args]
+    cmd = args if is_admin and username in ('', 'root') else pm.account_exec_argv(username, args)
     t0 = time.time()
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)

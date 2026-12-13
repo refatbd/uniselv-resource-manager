@@ -30,6 +30,9 @@ import agent_daemon
 import ipc_server as ipc_mod
 import platform_manager as pm
 import schema
+from _resman_test_support import sandbox_agent_modules
+
+sandbox_agent_modules()
 
 
 class _FakeCollector:
@@ -497,6 +500,7 @@ class WarpGovernanceTestCase(unittest.TestCase):
         )
         with mock.patch.object(pm, 'CSF_CONF_PATH', str(csf_file)), \
              mock.patch.object(pm, '_find_warp_cli', return_value='/usr/bin/warp-cli'), \
+             mock.patch.object(pm, '_run_warp_cli', return_value=subprocess.CompletedProcess([], 0, 'ok', '')), \
              mock.patch.object(pm, 'run_user_warp_test', return_value={'success': True, 'warp_state': 'on', 'exit_ip': '104.28.0.1'}):
             st_ok = pm.get_warp_csf_egress_status()
             self.assertFalse(st_ok['egress_blocked'])

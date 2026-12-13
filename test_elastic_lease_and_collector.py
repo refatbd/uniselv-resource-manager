@@ -1,3 +1,4 @@
+import _resman_test_support  # noqa: F401  (refuses to run as root)
 import ast
 import contextlib
 import json
@@ -117,7 +118,7 @@ class ElasticLeaseCeilingTests(unittest.TestCase):
         names = [
             'proxy_limits', 'account_worker_ceiling', 'runtime_ceiling',
             'publish_runtime_demand', 'waiting_units', 'peer_budget_pressure',
-            'contention_ceiling', 'fair_demand_ceiling', 'clear_elastic_demand',
+            'contention_ceiling', 'fair_demand_ceiling', 'share_workers', 'live_sharing', '_small_count', 'settle_live_shrink', 'clear_elastic_demand',
             'account_memory_usage', 'demand_grant', 'opcache_charge', 'master_charge', 'worker_charge', 'row_worker_charge', '_ceil', 'elastic_regrant_plan',
         ]
         ns = self._compile_patched(names, {'elastic_proxy_ready': lambda unit: True})
@@ -143,7 +144,7 @@ class ElasticLeaseCeilingTests(unittest.TestCase):
         names = [
             'proxy_limits', 'account_worker_ceiling', 'runtime_ceiling',
             'publish_runtime_demand', 'waiting_units', 'peer_budget_pressure',
-            'contention_ceiling', 'fair_demand_ceiling', 'clear_elastic_demand',
+            'contention_ceiling', 'fair_demand_ceiling', 'share_workers', 'live_sharing', '_small_count', 'settle_live_shrink', 'clear_elastic_demand',
             'account_memory_usage', 'demand_grant', 'opcache_charge', 'master_charge', 'worker_charge', 'row_worker_charge', '_ceil', 'elastic_regrant_plan',
         ]
         (self.cg_root / 'golden.slice' / 'golden-1018.slice' / 'memory.max').write_text(str(1600 * 1048576))
@@ -169,7 +170,7 @@ class ElasticLeaseCeilingTests(unittest.TestCase):
         self.assertEqual(plan['reasonDetail'], 'account_boundary')
 
     def test_fair_demand_ceiling_respects_peer_account_ceiling_above_native(self):
-        names = ['contention_ceiling', 'peer_budget_pressure', 'fair_demand_ceiling', 'opcache_charge', 'master_charge', 'worker_charge', 'row_worker_charge', '_ceil']
+        names = ['contention_ceiling', 'peer_budget_pressure', 'fair_demand_ceiling', 'share_workers', 'live_sharing', '_small_count', 'settle_live_shrink', 'opcache_charge', 'master_charge', 'worker_charge', 'row_worker_charge', '_ceil']
         self.policy_cfg['phpBudgetMiB'] = 2400
         ns = self._compile_patched(names)
         u_self = 'wpiso-fpm-php84-uniselvin.service'

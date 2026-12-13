@@ -16,6 +16,8 @@ UNITS = pathlib.Path('/etc/systemd/system')
 BACKUPS_DIR = pathlib.Path('/var/lib/uniselv-resource-manager/golden-backups')
 MANIFEST_FILE = pathlib.Path('/var/lib/uniselv-resource-manager/ownership_manifest.json')
 CORE_DIR = pathlib.Path(__file__).resolve().parent.parent / 'core'
+SBIN_DIR = pathlib.Path('/usr/local/sbin')
+PLUGIN_CORE_DIR = pathlib.Path('/usr/local/webuzo/plugins/uniselv-resman/core')
 
 # Serialize nested policy/restore operations across threads and processes.
 import threading, functools
@@ -73,12 +75,8 @@ class GoldenShieldManager:
             except Exception:
                 manifest = {}
 
-        core_scripts = {
-            'golden-shield.py': pathlib.Path('/usr/local/sbin/golden-shield.py'),
-            'webuzo-isolation.py': pathlib.Path('/usr/local/sbin/webuzo-isolation.py'),
-            'webuzo-session-guard.py': pathlib.Path('/usr/local/sbin/webuzo-session-guard.py'),
-            'webuzo-session-guard-manager.py': pathlib.Path('/usr/local/sbin/webuzo-session-guard-manager.py')
-        }
+        core_scripts = {name: SBIN_DIR / name for name in (
+            'golden-shield.py', 'webuzo-isolation.py', 'webuzo-session-guard.py', 'webuzo-session-guard-manager.py')}
 
         updated = False
         for fname, dest_path in core_scripts.items():
@@ -86,7 +84,7 @@ class GoldenShieldManager:
                 src_bundled = CORE_DIR / fname
                 if not src_bundled.exists():
                     # Check alternate bundled location inside plugin
-                    src_bundled = pathlib.Path('/usr/local/webuzo/plugins/uniselv-resman/core') / fname
+                    src_bundled = PLUGIN_CORE_DIR / fname
 
                 if src_bundled.exists():
                     dest_path.parent.mkdir(parents=True, exist_ok=True)

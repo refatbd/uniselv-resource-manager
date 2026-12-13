@@ -85,6 +85,19 @@ TUNING = {
         'MiB of OPcache reserved per running site (the configured segment is touched lazily).', ('isolation', 'opcacheChargeMiB')),
     'iso_master_base_mib': (48, int, 8, 1024, 'PHP capacity (live, no restart)',
         'MiB reserved for each running PHP-FPM master besides OPcache.', ('isolation', 'masterBaseMiB')),
+    'iso_share_mode': ('plan', str, None, None, 'PHP capacity (live, no restart)',
+        '"plan": when several sites are busy at once, shared PHP workers are split in proportion to each account\'s plan (a bigger plan gets a bigger share; every busy site always keeps at least one worker). "equal": every busy site gets the same share. Quiet sites always lend their share to busy ones.', ('isolation', 'shareMode', ('plan', 'equal'))),
+    'iso_regrant_hold_sec': (30, int, 0, 600, 'PHP capacity (live, no restart)',
+        'Seconds a site keeps workers it just grew into before a busy neighbour that is already running may take them back. A site that is waiting cold is never kept waiting by this. Prevents grow/shrink thrash.', ('isolation', 'regrantHoldSeconds')),
+    'iso_regrant_drain_sec': (5, int, 1, 60, 'PHP capacity (live, no restart)',
+        'Older sites without the live relay only: seconds the gateway stops dispatching while it waits for running requests before restarting PHP with a new worker count.', ('isolation', 'regrantDrainSeconds')),
+    'iso_queue_wait_sec': (90, int, 5, 3600, 'PHP capacity (live, no restart)',
+        'Seconds a request may wait in a site\'s queue for a free PHP worker before the busy page is shown. Waiting does not shorten the request\'s own time limit.', ('isolation', 'queueWaitSeconds')),
+    'iso_stream_reserve_workers': (1, int, 0, 4, 'PHP capacity (live, no restart)',
+        'Extra workers a site keeps while it has open streaming responses (Server-Sent Events, AI chat streams), so ordinary pages are not stuck behind long streams.', ('isolation', 'streamReserveWorkers')),
+    # ---- shared services -----------------------------------------------------
+    'warp_max_conns_per_account': (64, int, 0, 4096, 'Shared services',
+        'Simultaneous connections one account may hold open through the shared Cloudflare WARP proxy (0 = no cap). Keeps one account from crowding out everyone else on the shared tunnel.', ()),
 }
 
 # Plain-language names for the admin screen; keys stay the stable storage ids.
@@ -114,9 +127,16 @@ LABELS = {
     'iso_footprint_sample_sec': 'How often to measure worker memory (seconds)',
     'iso_opcache_charge_mib': 'OPcache memory reserved per running site (MiB)',
     'iso_master_base_mib': 'Base memory reserved per running site (MiB)',
+    'iso_share_mode': 'How busy sites share PHP workers',
+    'iso_regrant_hold_sec': 'Keep newly grown workers at least this long (seconds)',
+    'iso_regrant_drain_sec': 'Older sites: pause while restarting PHP (seconds)',
+    'iso_queue_wait_sec': 'How long a request may wait for a free worker (seconds)',
+    'iso_stream_reserve_workers': 'Extra workers while a site streams responses',
+    'warp_max_conns_per_account': 'WARP proxy connections per account (0 = no cap)',
 }
 # Shown in Simple view; everything else is expert-only (Full view).
-BASIC_KEYS = {'openssl_runtime_mode', 'openssl_php_versions', 'iso_admission_wait_sec', 'iso_worker_charge_headroom', 'admission_alert_per_hour'}
+BASIC_KEYS = {'openssl_runtime_mode', 'openssl_php_versions', 'iso_admission_wait_sec', 'iso_worker_charge_headroom', 'admission_alert_per_hour',
+              'iso_share_mode', 'iso_queue_wait_sec'}
 
 _cache = {'at': 0.0, 'values': {}}
 _lock = threading.Lock()

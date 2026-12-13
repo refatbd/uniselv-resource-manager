@@ -25,6 +25,7 @@ import platform_manager
 import app_profiles
 import feature_prefs
 import extra_features
+import service_usage
 import tuning
 try:
     import fcntl
@@ -635,7 +636,7 @@ class IpcRequestHandler:
                 owned = {name for name, data in inventory.items() if data.get('owner') == user or name == user}
                 if target_user not in owned:
                     return {'error': 'Forbidden: Account is outside reseller ownership', 'status_code': 403}
-                reseller_common = {'get_enduser_dashboard', 'get_enduser_history', 'get_enduser_processes',
+                reseller_common = {'get_enduser_dashboard', 'get_enduser_history', 'get_enduser_processes', 'get_enduser_service_usage',
                     'stop_enduser_process', 'get_enduser_snapshots', 'get_snapshots_index', 'get_snapshot_detail',
                     'get_enduser_notifications', 'mark_notification', 'get_enduser_support_export', 'get_branding_settings',
                     'get_enduser_openswoole', 'get_enduser_platform_services', 'save_laravel_service',
@@ -675,6 +676,8 @@ class IpcRequestHandler:
                 return self.action_enduser_history(target_user, params)
             elif action == 'get_enduser_processes':
                 return self.action_enduser_processes(target_user)
+            elif action == 'get_enduser_service_usage':
+                return self.action_enduser_service_usage(target_user)
             elif action == 'stop_enduser_process':
                 return self.action_stop_enduser_process(target_user, params, is_admin=is_admin)
             elif action == 'get_enduser_snapshots':
@@ -935,7 +938,7 @@ class IpcRequestHandler:
             elif action == 'run_admin_tlsclient_test':
                 return extra_features.test_tlsclient(self.collector, self.db_path, 'root', str(params.get('path') or ''), is_admin=True)
             elif action == 'install_tlsclient_tools':
-                return extra_features.install_tlsclient_tools(self.collector, self.db_path, user, params.get('source_url'))
+                return extra_features.install_tlsclient_tools(self.collector, self.db_path, user, params.get('source_url'), sha256=params.get('sha256'))
             elif action == 'uninstall_tlsclient_tools':
                 return extra_features.uninstall_tlsclient_tools(self.collector, self.db_path, user)
             elif action == 'install_modern_curl':
@@ -1870,6 +1873,23 @@ class IpcRequestHandler:
             'count': len(procs),
             'processes': procs
         }
+
+    def action_enduser_service_usage(self, username: str) -> Dict[str, Any]:
+        """CPU / RAM / processes of the account, broken down by service, against its plan."""
+        users = self.collector.get_webuzo_users()
+        if username not in users:
+            return {'error': f'User {username} not found'}
+        uid = int(users[username]['uid'])
+        slice_path, _ = self.collector.read_user_cgroup(uid)
+        warp = {}
+        try:
+            warp = platform_manager.read_warp_usage_counters().get(uid) or {}
+        except Exception:
+            warp = {}
+        result = service_usage.account_breakdown(uid, slice_path, warp=warp)
+        result['username'] = username
+        result['plan_name'] = users[username].get('plan_name') or ''
+        return result
 
     def action_stop_enduser_process(self, username: str, params: Dict[str, Any], is_admin: bool = False) -> Dict[str, Any]:
         """

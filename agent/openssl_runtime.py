@@ -127,14 +127,32 @@ def verify(build, version, curl_build=None):
     return data
 
 
+# A passing `httpd -t` with the preload is reused for this long while httpd and
+# the build are unchanged (the governance scan runs every minute). Failures are
+# never reused, so a fixed configuration is picked up on the next scan.
+APACHE_CHECK_TTL = 900
+_apache_checks = {}
+
+
 def verify_apache(build):
     httpd = APPS / 'apache2' / 'bin' / 'httpd'
     if not httpd.is_file():
         return {'ok': False, 'error': 'httpd missing'}
     try:
+        info = httpd.stat()
+        key = (str(build), info.st_size, info.st_mtime_ns)
+    except OSError:
+        key = None
+    hit = _apache_checks.get(key) if key else None
+    if hit and time.monotonic() - hit < APACHE_CHECK_TTL:
+        return {'ok': True, 'error': ''}
+    try:
         res = _run([str(httpd), '-t'], env=preload_env(build), timeout=30)
     except Exception as error:
         return {'ok': False, 'error': str(error)}
+    if res.returncode == 0 and key:
+        _apache_checks.clear()
+        _apache_checks[key] = time.monotonic()
     return {'ok': res.returncode == 0, 'error': (res.stderr or res.stdout).strip()[-300:] if res.returncode else ''}
 
 

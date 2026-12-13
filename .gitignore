@@ -23,7 +23,11 @@ test_*
 !/test_default_php_symlink_governance.py
 !/test_elastic_lease_and_collector.py
 !/test_queue_load_note.py
+!/test_live_sharing.py
+!/test_plan_services.py
+!/test_php_syntax.py
 !/test_warp_governance.py
+!/test_agent_probe_cache.py
 load_stress.php
 cgroup_*.php
 run_*.py

@@ -1,4 +1,6 @@
-Current runtime release: **1.9.1**. Laravel Site Profiles, health checks, drift reporting, alerts and isolated database restore drills for Webuzo. See [changelog](CHANGELOG.md).
+Current runtime release: **1.9.2**. Plan-weighted live PHP worker sharing without restarts, correct request and queue time limits, clean endings for streaming responses, every customer service started inside its plan, a per-service usage breakdown for customers and admins, and a verified, atomic TLS client tools installer. See [changelog](CHANGELOG.md).
+
+> Previous release **1.9.1**, 2026-12-13. Laravel Site Profiles, health checks, drift reporting, alerts and isolated database restore drills for Webuzo. See [changelog](CHANGELOG.md).
 
 > Previous release **1.8.0**, 2026-12-12. Multi-OpenSSL Manager (per-account and per-PHP-version selection in Admin & Enduser panels), dynamic `openssl_php_versions` scoping (default `php85`), side-by-side Modern `libcurl 8.x` builder (`core/build-curl.sh`) linked against OpenSSL 3.5+, one-click dynamic TLS Client Tools (`curl-impersonate`) installer/uninstaller, and complete OpenSSL/FPM cleanup on plugin deactivation/uninstall. See [changelog](CHANGELOG.md).
 
@@ -167,7 +169,7 @@ uniselv-resource-manager/
 │   ├── extra_features.py           # WebSocket Relay, TLS client tools, PHP 8.5 readiness
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.9.1`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.9.2`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -187,7 +189,7 @@ uniselv-resource-manager/
 │   │   └── i18n-bn.js              # Bangla translation layer
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.9.1.zip        # Release archive for v1.9.1
+├── uniselv-resman-1.9.2.zip        # Release archive for v1.9.2
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design
