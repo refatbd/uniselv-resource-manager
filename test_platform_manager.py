@@ -7,6 +7,7 @@ import sys
 import tempfile
 import types
 import unittest
+from contextlib import closing
 from unittest import mock
 
 if sys.platform == 'win32':
@@ -186,6 +187,64 @@ class PlatformManagerTestCase(unittest.TestCase):
         self.assertIsNotNone(row)
         self.assertEqual(row[0], 4)  # Capped at pro1 budget max_queue_workers=4
         self.assertEqual(row[1], 'queue')
+
+    def test_changed_running_laravel_unit_restarts_and_restores_previous_unit_on_error(self):
+        unit_name = 'uniselv-test.service'
+        unit_path = self.base / unit_name
+        unit_path.write_text('original\n', encoding='utf-8')
+        state = {'active_state': 'active', 'enabled': True}
+
+        with mock.patch.object(pm, '_service_unit_path', return_value=unit_path), \
+             mock.patch.object(pm, '_query_systemd_unit', return_value=state), \
+             mock.patch.object(pm.subprocess, 'run') as run:
+            pm._apply_laravel_systemd_unit(unit_name, 'updated\n', True)
+            self.assertEqual(unit_path.read_text(encoding='utf-8'), 'updated\n')
+            self.assertEqual(run.call_args.args[0], ['systemctl', 'restart', unit_name])
+            self.assertTrue(run.call_args.kwargs['check'])
+
+            run.reset_mock()
+            pm._apply_laravel_systemd_unit(unit_name, 'updated\n', True)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], ['systemctl', 'enable', '--now', unit_name])
+
+            def fail_restart(command, **options):
+                if options['check'] and command == ['systemctl', 'restart', unit_name]:
+                    raise pm.subprocess.CalledProcessError(1, command, stderr='restart failed')
+
+            run.side_effect = fail_restart
+            with self.assertRaises(pm.subprocess.CalledProcessError):
+                pm._apply_laravel_systemd_unit(unit_name, 'broken\n', True)
+
+            self.assertEqual(unit_path.read_text(encoding='utf-8'), 'updated\n')
+            self.assertEqual(run.call_args.args[0], ['systemctl', 'restart', unit_name])
+            self.assertFalse(run.call_args.kwargs['check'])
+
+    def test_queue_diagnostic_excludes_a_running_voice_worker(self):
+        voice = {'service_type': 'voice_relay', 'service_slug': 'voice-worker', 'runtime_active': True}
+        queue = {'service_type': 'queue', 'service_slug': 'queue-app', 'runtime_active': True}
+        for services, wanted in [([voice], 0), ([voice, queue], 1)]:
+            with mock.patch.object(pm, '_resolve_user_ids', return_value=(1001, 1001, str(self.base))), \
+                 mock.patch.object(pm, 'ensure_account_port_allocation', return_value={'ports': {}}), \
+                 mock.patch.object(pm, 'list_laravel_services', return_value={'services': services, 'php_branches': ['php84']}):
+                result = pm.run_enduser_service_test(self.collector, self.db_path, 'starter1', 'queue')
+            self.assertEqual(result['result']['details']['active_workers'], wanted)
+
+    def test_failed_systemd_enable_keeps_the_saved_service_disabled(self):
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            row = conn.execute(
+                """INSERT INTO managed_app_services (username, uid, service_type, service_slug, app_path, php_branch, runtime_bin, workers, max_memory_mb, queues, port, enabled, unit_name, last_status, last_error, created_at, updated_at)
+                   VALUES ('starter1', 1001, 'voice_relay', 'voice', ?, 'php84', '/usr/local/apps/php84/bin/php', 1, 256, 'default', 22245, 0, 'uniselv-lrv-1001-voice.service', 'inactive', '', 1, 1)""",
+                (str(self.base),),
+            )
+            service_id = row.lastrowid
+        failure = pm.subprocess.CalledProcessError(1, ['systemctl'], stderr='Start failed')
+        with mock.patch.object(pm, 'os', types.SimpleNamespace(name='posix')), \
+             mock.patch.object(pm.subprocess, 'run', side_effect=failure):
+            result = pm.control_laravel_service(self.db_path, 'root', 'starter1', service_id, 'enable', is_admin=True)
+        self.assertFalse(result['success'])
+        self.assertIn('Start failed', result['error'])
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            self.assertEqual(conn.execute('SELECT enabled FROM managed_app_services WHERE id = ?', (service_id,)).fetchone(), (0,))
 
     def test_redis_acl_provision_test_and_revoke(self):
         calls = []

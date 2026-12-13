@@ -19,6 +19,7 @@ from ipc_server import IpcRequestHandler
 from golden_shield_manager import GoldenShieldManager
 import openswoole_manager
 import platform_manager
+import app_profiles
 import runtime_governance
 import tuning
 import openssl_runtime
@@ -200,6 +201,8 @@ class AgentDaemon:
         last_report_check = 0
         last_log_scan = 0
         last_policy_enforcement = 0
+        last_profile_tick = 0
+        profile_worker = None
         self.ensure_startup_enforcement_boundaries()
 
         while self.running:
@@ -209,6 +212,10 @@ class AgentDaemon:
 
                 # 2. Collect telemetry only if not in maintenance mode
                 if not self.handler.maintenance_mode:
+                    if time.monotonic() - last_profile_tick >= 15 and (profile_worker is None or not profile_worker.is_alive()):
+                        profile_worker = threading.Thread(target=app_profiles.tick, args=(self.db_path,), daemon=True)
+                        profile_worker.start()
+                        last_profile_tick = time.monotonic()
                     self.collector.collect_step()
                     self.collector.check_overload_circuit_breaker()
 

@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: UNISELV Resource Manager
-Version: 1.8.1
+Version: 1.9.1
 Description: Enterprise Resource Management, Cgroups v2 Isolation, Real-Time Monitoring & Telemetry for Webuzo.
 Author: Refat Rahman
 Author URI: https://refat.ovh
@@ -442,7 +442,7 @@ function uniselv_resman_admin() {
             'platform_save_settings', 'platform_install_deps', 'install_build_dependencies', 'platform_selftest_laravel',
             'platform_redis_action', 'platform_enforce_runtimes', 'platform_import_policy',
             'platform_supervisor_action', 'save_user_platform_permissions',
-            'save_laravel_service', 'control_laravel_service', 'truncate_app_log',
+            'save_laravel_service', 'control_laravel_service', 'truncate_app_log', 'laravel_site_profile',
             'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
             'install_chrome_engine', 'uninstall_chrome_engine', 'set_chrome_global_toggle', 'sync_chrome_permissions', 'run_admin_chrome_test', 'save_user_chrome_permissions',
             'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings', 'sync_warp_permissions', 'run_admin_warp_test', 'save_user_warp_permissions', 'test_warp_csf_and_connect',
@@ -537,6 +537,7 @@ function uniselv_resman_admin() {
             'platform_supervisor_action' => 'platform_supervisor_action',
             'save_user_platform_permissions' => 'save_user_platform_permissions',
             'save_laravel_service' => 'save_laravel_service',
+            'laravel_site_profile' => 'laravel_site_profile',
             'control_laravel_service' => 'control_laravel_service',
             'truncate_app_log' => 'truncate_app_log',
             'sync_laravel_workers' => 'sync_laravel_workers',
@@ -588,7 +589,7 @@ function uniselv_resman_admin() {
                 'openswoole_php_action', 'openswoole_enforce', 'openswoole_selftest',
                 'platform_import_policy', 'platform_selftest_laravel', 'platform_install_deps', 'install_build_dependencies',
                 'platform_redis_action', 'platform_enforce_runtimes', 'platform_supervisor_action',
-                'save_user_platform_permissions', 'control_laravel_service', 'save_laravel_service',
+                'save_user_platform_permissions', 'control_laravel_service', 'save_laravel_service', 'laravel_site_profile',
                 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy',
                 'kill_stuck_cli_processes', 'install_chrome_engine', 'uninstall_chrome_engine', 'run_admin_chrome_test',
                 'install_warp_engine', 'uninstall_warp_engine', 'set_warp_global_toggle', 'save_warp_settings',
@@ -657,7 +658,7 @@ window.UNISELV_LOCALE = ' . json_encode($locale) . ';
 window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict['en']) . ';
 </script>';
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.8.0' . '"></script>';
-    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras'] as $uniselv_js) {
+    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras', 'app-profiles'] as $uniselv_js) {
         echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
     }
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/ui.js?v=' . filemtime(__DIR__ . '/assets/ui.js') . '"></script>';
@@ -2512,7 +2513,7 @@ function uniselv_resman_enduser() {
             exit(0);
         }
 
-        if (in_array($subact, ['stop_process', 'mark_notification', 'save_laravel_service', 'control_laravel_service',
+        if (in_array($subact, ['stop_process', 'mark_notification', 'save_laravel_service', 'control_laravel_service', 'laravel_site_profile',
             'enduser_redis_action', 'truncate_app_log', 'sync_laravel_workers',
             'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
             'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature', 'wsrelay', 'tlsclient', 'openssl_mgr'])) {
@@ -2532,6 +2533,7 @@ function uniselv_resman_enduser() {
             'export_report' => 'get_enduser_support_export',
             'openswoole_status' => 'get_enduser_openswoole',
             'platform_services' => 'get_enduser_platform_services',
+            'laravel_site_profile' => 'laravel_site_profile',
             'save_laravel_service' => 'save_laravel_service',
             'control_laravel_service' => 'control_laravel_service',
             'enduser_redis_action' => 'enduser_redis_action',
@@ -2554,7 +2556,7 @@ function uniselv_resman_enduser() {
 
         if (isset($action_map[$subact])) {
             $long_ops = ['save_laravel_service', 'control_laravel_service', 'enduser_redis_action', 'sync_laravel_workers', 'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes', 'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'service_test', 'save_feature', 'wsrelay', 'tlsclient', 'openssl_mgr'];
-            $is_long = in_array($subact, $long_ops, true);
+            $is_long = $subact === 'laravel_site_profile' || in_array($subact, $long_ops, true);
             $ipc_timeout = $is_long ? 60 : 20;
             if ($is_long && function_exists('set_time_limit')) {
                 @set_time_limit(max(60, $ipc_timeout + 15));
@@ -2610,7 +2612,7 @@ window.UNISELV_TRANSLATIONS = ' . json_encode($i18n_dict[$locale] ?? $i18n_dict[
 window.UNISELV_PAGE = "enduser";
 </script>';
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/app.js?v=' . filemtime(__DIR__ . '/assets/app.js') . '-1.8.0' . '"></script>';
-    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras'] as $uniselv_js) {
+    foreach (['app-features', 'app-usage', 'app-admin', 'app-openswoole', 'app-platform', 'app-services', 'app-extras', 'app-profiles'] as $uniselv_js) {
         echo '<script src="' . $panel_url . '/uniselv-resman/assets/' . $uniselv_js . '.js?v=' . filemtime(__DIR__ . '/assets/' . $uniselv_js . '.js') . '"></script>';
     }
     echo '<script src="' . $panel_url . '/uniselv-resman/assets/ui.js?v=' . filemtime(__DIR__ . '/assets/ui.js') . '"></script>';

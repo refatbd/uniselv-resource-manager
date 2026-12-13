@@ -756,6 +756,22 @@ def _is_port_open(port: int) -> bool:
         s.close()
 
 
+def _unit_owns_tcp_listener(port: int, main_pid: int) -> bool:
+    try:
+        group = pathlib.Path(f'/proc/{main_pid}/cgroup').read_text()
+        listeners = subprocess.run(['ss', '-H', '-ltnp', f'sport = :{port}'],
+                                   capture_output=True, text=True, timeout=2, check=True)
+        for pid in set(re.findall(r'\bpid=(\d+)\b', listeners.stdout)):
+            try:
+                if pathlib.Path(f'/proc/{pid}/cgroup').read_text() == group:
+                    return True
+            except FileNotFoundError:
+                continue
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return False
+
+
 def ensure_account_port_allocation(collector: Any, db_path: str, username: str) -> Dict[str, Any]:
     """Assign a collision-free 10-port non-privileged block (20000-59990) and private socket dir per account."""
     username = str(username or '').strip()
@@ -804,6 +820,7 @@ def ensure_account_port_allocation(collector: Any, db_path: str, username: str) 
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute('BEGIN IMMEDIATE')
         row = conn.execute('SELECT * FROM account_port_allocations WHERE username = ?', (username,)).fetchone()
         if row:
             base_port = int(row['base_port'])
@@ -819,15 +836,11 @@ def ensure_account_port_allocation(collector: Any, db_path: str, username: str) 
                 return any((base_cand + off) in blocked_ports for off in range(10))
 
             seed = (int(uid) * 10) if int(uid) >= 1000 else (sum(ord(c) for c in username) * 10)
-            candidate = 20000 + ((seed % 3900) // 10) * 10
-            while _block_busy(candidate) and candidate < 59900:
-                candidate += 10
-            if _block_busy(candidate):
-                for p in range(20000, 59900, 10):
-                    if not _block_busy(p):
-                        candidate = p
-                        break
-            base_port = candidate
+            start = 20000 + ((seed % 3900) // 10) * 10
+            base_port = next((p for block in (range(start, 60000, 10), range(20000, start, 10))
+                              for p in block if not _block_busy(p)), None)
+            if base_port is None:
+                return {'success': False, 'error': 'No unassigned application port block is available'}
             conn.execute(
                 'INSERT INTO account_port_allocations (username, uid, base_port, port_count, socket_dir, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
                 (username, uid, base_port, 10, socket_dir, int(time.time())),
@@ -1845,7 +1858,7 @@ def sync_user_supervisor_scope(
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            "SELECT * FROM managed_app_services WHERE username = ? AND service_type = 'queue' AND enabled = 1",
+            "SELECT * FROM managed_app_services WHERE username = ? AND service_type = 'queue' AND enabled = 1 AND profile_managed = 0",
             (username,),
         ).fetchall()
     finally:
@@ -2147,7 +2160,40 @@ def _query_systemd_unit(unit_name: str) -> Dict[str, Any]:
     return res
 
 
-def _build_laravel_exec_command(service_type: str, php_bin: str, queues: str, workers: int, mem_mb: int, port: int) -> str:
+def _apply_laravel_systemd_unit(unit_name: str, unit_body: str, enabled: bool, verify=None) -> None:
+    unit_path = _service_unit_path(unit_name)
+    previous_body = unit_path.read_text(encoding='utf-8') if unit_path.is_file() else None
+    previous_state = _query_systemd_unit(unit_name) if previous_body is not None else None
+    changed = previous_body != unit_body
+    previously_running = bool(previous_state and previous_state['active_state'] == 'active')
+
+    def systemctl(*args: str, check: bool = True) -> None:
+        subprocess.run(['systemctl', *args], capture_output=True, text=True, timeout=25, check=check)
+
+    try:
+        if changed:
+            _atomic_write_text(unit_path, unit_body, mode=0o644)
+            systemctl('daemon-reload')
+        systemctl('enable' if enabled else 'disable', '--now', unit_name)
+        if changed and enabled and previously_running:
+            systemctl('restart', unit_name)
+        if enabled and verify:
+            verify()
+    except (OSError, subprocess.SubprocessError):
+        if changed:
+            if previous_body is None:
+                systemctl('disable', '--now', unit_name, check=False)
+                unit_path.unlink(missing_ok=True)
+            else:
+                _atomic_write_text(unit_path, previous_body, mode=0o644)
+            systemctl('daemon-reload', check=False)
+        if previous_state:
+            systemctl('enable' if previous_state['enabled'] else 'disable', unit_name, check=False)
+            systemctl('restart' if previously_running else 'stop', unit_name, check=False)
+        raise
+
+
+def _build_laravel_exec_command(service_type: str, php_bin: str, queues: str, workers: int, mem_mb: int, port: int, connection: str = '') -> str:
     if service_type == 'horizon':
         return f'{php_bin} artisan horizon'
     if service_type == 'reverb':
@@ -2157,12 +2203,15 @@ def _build_laravel_exec_command(service_type: str, php_bin: str, queues: str, wo
     if service_type == 'scheduler':
         return f'{php_bin} artisan schedule:work'
     # queue worker (if multiple workers requested, spawn supervised worker processes inside the same unit or 1 worker directly)
-    safe_q = re.sub(r'[^a-zA-Z0-9_,:-]', '', queues or 'default') or 'default'
+    safe_q = re.sub(r'[^a-zA-Z0-9_.,:-]', '', queues or 'default') or 'default'
+    if connection and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', connection):
+        raise ValueError('Invalid Laravel queue connection')
+    worker_command = 'queue:work' + (f' {connection}' if connection else '')
     if workers <= 1:
-        return f'{php_bin} artisan queue:work --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={mem_mb}'
+        return f'{php_bin} artisan {worker_command} --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={mem_mb}'
     loop_cmd = (
         f'for i in $(seq 1 {int(workers)}); do '
-        f'{php_bin} artisan queue:work --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={mem_mb} & '
+        f'{php_bin} artisan {worker_command} --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={mem_mb} & '
         f'done; wait'
     )
     return f'/bin/bash -lc {json.dumps(loop_cmd)}'
@@ -2190,8 +2239,8 @@ def _render_laravel_systemd_unit(
         f'Slice={slice_name}\n'
         f'WorkingDirectory={app_path}\n'
         f'ExecStart={exec_start}\n'
-        f'StandardOutput=append:{log_file}\n'
-        f'StandardError=append:{log_file}\n'
+        f'StandardOutput={("append:" + log_file) if log_file else "journal"}\n'
+        f'StandardError={("append:" + log_file) if log_file else "journal"}\n'
         f'Restart=always\n'
         f'RestartSec=5\n'
         f'TimeoutStopSec=20\n'
@@ -2399,7 +2448,7 @@ def list_laravel_services(collector: Any, db_path: str, target_user: Optional[st
     }
 
 
-def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, params: Dict[str, Any]) -> Dict[str, Any]:
+def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, params: Dict[str, Any], *, profile_preview: bool = False, profile_apply: bool = False) -> Dict[str, Any]:
     username = str(params.get('username') or '').strip()
     if not username or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', username):
         return {'success': False, 'error': 'Invalid account username'}
@@ -2453,10 +2502,21 @@ def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, p
     if svc_type in ('horizon', 'reverb', 'scheduler', 'voice_relay'):
         workers = 1
     mem_mb = max(128, min(budget['max_worker_memory_mb'], int(params.get('max_memory_mb') or budget['max_worker_memory_mb'])))
-    queues = re.sub(r'[^a-zA-Z0-9_,:-]', '', str(params.get('queues') or 'default')) or 'default'
+    queues = re.sub(r'[^a-zA-Z0-9_.,:-]', '', str(params.get('queues') or 'default')) or 'default'
     enable_now = str(params.get('enabled', '1')) not in ('0', 'false', 'False')
 
-    alloc = ensure_account_port_allocation(collector, db_path, username)
+    connection = str(params.get('queue_connection') or '') if svc_type == 'queue' and (profile_apply or profile_preview) else ''
+    if connection and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', connection):
+        return {'success': False, 'error': 'Invalid Laravel queue connection'}
+    if profile_preview:
+        with closing(sqlite3.connect(db_path)) as db:
+            reservation = db.execute('SELECT base_port FROM account_port_allocations WHERE username=?', (username,)).fetchone()
+        base = int(reservation[0]) if reservation else 0
+        alloc = {'base_port': base, 'ports': {'reverb_port': base + 1 if base else 0, 'voice_relay_port': base + 5 if base else 0}}
+    else:
+        alloc = ensure_account_port_allocation(collector, db_path, username)
+        if not alloc.get('success', True):
+            return alloc
     if svc_type == 'reverb':
         port = alloc['ports']['reverb_port']
     elif svc_type == 'voice_relay':
@@ -2468,36 +2528,62 @@ def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, p
 
     rel_tag = _slugify(str(safe_path.name), 'app')
     slug = _slugify(params.get('service_slug') or f'{svc_type}-{rel_tag}', svc_type)
+    if slug.startswith('profile-') and not (profile_apply or profile_preview):
+        return {'success': False, 'error': 'Site profile services must be changed from Laravel Site Profiles'}
     unit_name = f'uniselv-lrv-{uid}-{slug}.service'
     log_dir = pathlib.Path(home_dir) / '.uniselv-logs'
     log_file = log_dir / f'{slug}.log'
 
     use_supervisor = (
         svc_type == 'queue'
+        and not (profile_apply or profile_preview)
         and budget.get('supervisor_allowed', False)
         and budget.get('supervisor_active', False)
     )
 
-    exec_cmd = _build_laravel_exec_command(svc_type, php_bin, queues, workers, mem_mb, port)
-    unit_body = _render_laravel_systemd_unit(username, group_name, uid, svc_type, slug, str(safe_path), exec_cmd, str(log_file))
+    exec_cmd = _build_laravel_exec_command(svc_type, php_bin, queues, workers, mem_mb, port, connection)
+    unit_body = _render_laravel_systemd_unit(username, group_name, uid, svc_type, slug, str(safe_path), exec_cmd,
+                                            '' if (profile_apply or profile_preview) else str(log_file))
+    if profile_preview:
+        return {'success': True, 'unit_name': unit_name, 'command': exec_cmd, 'unit_body': unit_body,
+                'port': port, 'workers': workers, 'memory_mib': mem_mb, 'enabled': enable_now}
+
+    def verify_profile_service():
+        stable_pid = None
+        stable_since = None
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            state = _query_systemd_unit(unit_name)
+            pid = state['main_pid']
+            if state['active_state'] == 'active' and pid > 0 and (not port or _unit_owns_tcp_listener(port, pid)):
+                if stable_pid != pid:
+                    stable_pid, stable_since = pid, time.monotonic()
+                elif time.monotonic() - stable_since >= 1:
+                    return
+            else:
+                stable_pid = None
+            time.sleep(0.25)
+        raise OSError('Service did not pass its startup check')
 
     if os.name != 'nt' and not use_supervisor:
         try:
-            log_dir.mkdir(parents=True, exist_ok=True)
-            os.chmod(log_dir, 0o750)
-            if uid > 0:
-                os.chown(log_dir, uid, gid)
-            if not log_file.exists():
-                log_file.touch()
-                os.chmod(log_file, 0o640)
+            if not profile_apply:
+                log_dir.mkdir(parents=True, exist_ok=True)
+                os.chmod(log_dir, 0o750)
                 if uid > 0:
-                    os.chown(log_file, uid, gid)
-            _atomic_write_text(_service_unit_path(unit_name), unit_body, mode=0o644)
-            subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, text=True, timeout=15)
-            if enable_now:
-                subprocess.run(['systemctl', 'enable', '--now', unit_name], capture_output=True, text=True, timeout=20)
+                    os.chown(log_dir, uid, gid)
+                if not log_file.exists():
+                    log_file.touch()
+                    os.chmod(log_file, 0o640)
+                    if uid > 0:
+                        os.chown(log_file, uid, gid)
+            if profile_apply:
+                _apply_laravel_systemd_unit(unit_name, unit_body, enable_now, verify=verify_profile_service)
             else:
-                subprocess.run(['systemctl', 'disable', '--now', unit_name], capture_output=True, text=True, timeout=20)
+                _apply_laravel_systemd_unit(unit_name, unit_body, enable_now)
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or exc.stdout or str(exc)).strip()
+            return {'success': False, 'error': f'Failed installing systemd service {unit_name}: {detail}'}
         except Exception as exc:
             return {'success': False, 'error': f'Failed installing systemd service {unit_name}: {exc}'}
 
@@ -2516,6 +2602,8 @@ def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, p
                  last_status=excluded.last_status, updated_at=excluded.updated_at""",
             (username, uid, svc_type, slug, str(safe_path), php_branch, php_bin, workers, mem_mb, queues, port, 1 if enable_now else 0, unit_name, st['active_state'], now, now),
         )
+        if profile_apply:
+            conn.execute("UPDATE managed_app_services SET profile_managed=1, queue_connection=? WHERE username=? AND service_slug=?", (connection, username, slug))
         conn.commit()
     finally:
         conn.close()
@@ -2656,6 +2744,11 @@ def control_laravel_service(db_path: str, actor: str, username: str, service_id:
         is_sup = bool(sup_st.get('managed'))
 
         if op == 'logs':
+            if svc.get('profile_managed'):
+                out = subprocess.run(['journalctl', '--no-pager', '-o', 'cat', '-n', '80', '-u', unit],
+                                     capture_output=True, text=True, timeout=8, check=True)
+                return {'success': True, 'service_id': service_id, 'unit_name': unit,
+                        'log_path': 'systemd journal', 'lines': out.stdout[-32768:].splitlines()}
             _, _, home_dir = _resolve_user_ids(svc['username'], svc['uid'])
             candidates = [pathlib.Path(home_dir) / '.uniselv-logs' / f"{svc['service_slug']}.log"]
             if is_sup:
@@ -2688,6 +2781,10 @@ def control_laravel_service(db_path: str, actor: str, username: str, service_id:
             elif svc['service_type'] == 'reverb':
                 has_rv = (app_p / 'vendor' / 'laravel' / 'reverb').is_dir()
                 steps.append({'name': 'reverb_pkg', 'label': 'laravel/reverb Package Installed', 'passed': has_rv, 'detail': f"Port {svc['port']} assigned"})
+            elif svc['service_type'] == 'voice_relay':
+                port = int(svc['port'] or 0)
+                listening = port > 0 and _is_port_open(port)
+                steps.append({'name': 'voice_port', 'label': 'Voice Relay Listener', 'passed': listening, 'detail': f'127.0.0.1:{port} ' + ('accepts connections' if listening else 'is not listening')})
             if is_sup:
                 sup_now = _query_supervisor_program(svc['uid'], svc['service_slug'], svc.get('app_path', ''))
                 steps.append({
@@ -2729,12 +2826,12 @@ def control_laravel_service(db_path: str, actor: str, username: str, service_id:
                     return {'success': True, 'uninstalled': True, 'unit_name': sup_st['program_name']}
             else:
                 if op in ('start', 'stop', 'restart'):
-                    subprocess.run(['systemctl', op, unit], capture_output=True, text=True, timeout=20)
+                    subprocess.run(['systemctl', op, unit], capture_output=True, text=True, timeout=20, check=True)
                 elif op == 'enable':
-                    subprocess.run(['systemctl', 'enable', '--now', unit], capture_output=True, text=True, timeout=20)
+                    subprocess.run(['systemctl', 'enable', '--now', unit], capture_output=True, text=True, timeout=20, check=True)
                     conn.execute('UPDATE managed_app_services SET enabled = 1, updated_at = ? WHERE id = ?', (int(time.time()), service_id))
                 elif op == 'disable':
-                    subprocess.run(['systemctl', 'disable', '--now', unit], capture_output=True, text=True, timeout=20)
+                    subprocess.run(['systemctl', 'disable', '--now', unit], capture_output=True, text=True, timeout=20, check=True)
                     conn.execute('UPDATE managed_app_services SET enabled = 0, updated_at = ? WHERE id = ?', (int(time.time()), service_id))
                 elif op == 'uninstall':
                     subprocess.run(['systemctl', 'disable', '--now', unit], capture_output=True, text=True, timeout=20)
@@ -2761,6 +2858,9 @@ def control_laravel_service(db_path: str, actor: str, username: str, service_id:
         conn.commit()
         _record_audit(db_path, actor, f'platform_laravel_service_{op}', svc['username'], {'unit': unit, 'active_state': act_state})
         return {'success': True, 'unit_name': sup_st.get('program_name') if is_sup else unit, 'active_state': act_state, 'main_pid': pid_val, 'slice': sl_val}
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or str(exc)).strip()
+        return {'success': False, 'error': f'Service {op} failed: {detail}'}
     finally:
         conn.close()
 
@@ -5847,7 +5947,7 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
 
     def _test_queue() -> Dict[str, Any]:
         lrv = list_laravel_services(collector, db_path, target_user=username)
-        active_svcs = [s for s in lrv.get('services', []) if s.get('service_type') in ('queue', 'worker') or 'worker' in s.get('service_slug', '')]
+        active_svcs = [s for s in lrv.get('services', []) if s.get('service_type') in ('queue', 'worker')]
         running_count = sum(1 for s in active_svcs if s.get('runtime_active'))
 
         max_workers = budget.get('max_queue_workers', 1)
@@ -5961,6 +6061,18 @@ def run_enduser_service_test(collector: Any, db_path: str, username: str, servic
         }
 
     def _test_chrome() -> Dict[str, Any]:
+        if service == 'all' and (
+            load_platform_settings(db_path).get('platform_chrome_enabled', '1') == '0'
+            or not get_user_platform_permissions(db_path, username).get('platform_chrome', False)
+        ):
+            return {
+                'service': 'chrome',
+                'title': 'Chrome Browser Engine (Headless)',
+                'success': True,
+                'skipped': True,
+                'steps': [{'name': 'policy', 'label': 'Chrome Engine Availability', 'passed': True, 'detail': 'Skipped (disabled by account or server policy)'}],
+            }
+
         res = run_user_chrome_test(username, db_path, is_admin=False)
         bin_path = _find_chrome_binary()
         steps = [

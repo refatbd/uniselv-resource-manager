@@ -1,3 +1,19 @@
+## 1.9.1 — 2026-12-13
+
+- Added configurable restore drills for MariaDB-compatible SQL and compressed SQL backups. The restore runs under the hosting account in an isolated, network-disabled MariaDB instance and verifies the required tables.
+- Preserved dots in Laravel queue names and prevented overlapping default-connection queue workers. New site profiles reserve their account port block before services are previewed.
+- Updated managed service startup checks to require a stable process and verify that Reverb and voice relay listeners belong to the new unit.
+
+## 1.9.0 — 2026-12-13
+
+- Added Laravel Site Profiles in Webuzo Admin (select a hosting account in the Laravel service fleet) and Enduser (App Services & Tools). Profiles bind an owned domain to an installed Laravel application, a PHP CLI version, and project-specific service previews. Queue connection and queue name are separate. Apply revalidates the preview, respects the account worker budget, and rolls back the systemd change on startup failure.
+- Added tenant-scoped Laravel health checks with queue depth, oldest ready database job, reported scheduler and worker heartbeats, managed unit status, and an optional TLS-validated public WebSocket upgrade check for an existing relay.
+- Added accepted configuration baselines and drift reports for PHP CLI, account PHP-FPM config, Apache domain config and managed units. Preview and apply can regenerate a managed unit.
+- Added opt-in automatic profile sampling with a per-site cadence, independent heartbeat cache stores and keys, queue and heartbeat thresholds, repeat intervals, per-check alerts, and recovery notifications.
+- Added isolated SQLite and SQLite gzip restore drills with integrity and required-table checks, bounded temporary storage, and the last successful restore time.
+- Corrected Queue and Voice Relay status reporting, separated runtime state from diagnostic readiness, and retained previous systemd failure handling and listener validation.
+
+
 ## 1.8.1 — 2026-12-12
 
 - **Managed OpenSwoole Voice Relay Worker (No-Terminal 1-Click, `agent/platform_manager.py`, `plugin/agent/platform_manager.py`, `plugin/assets/app-extras.js`)**:

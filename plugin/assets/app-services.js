@@ -37,6 +37,9 @@ Object.assign(UniselvResMan, {
         const warpData = d.warp || {};
         const disc = lrv.discovered_apps || [];
         const activeSvcs = lrv.services || [];
+        const runningQueueServices = activeSvcs.filter(s =>
+            ['queue', 'worker'].includes(s.service_type) && s.runtime_active
+        ).length;
 
         // Main Wrapper Box
         const container = mk('div', { class: 'uniselv-suite-container' });
@@ -112,8 +115,8 @@ Object.assign(UniselvResMan, {
                 accent: '#3b82f6',
                 iconSvg: '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>',
                 iconBg: 'linear-gradient(135deg, #3b82f6, #1d4ed8)',
-                status: activeSvcs.some(s => s.runtime_active) ? `ACTIVE (${activeSvcs.filter(s => s.runtime_active).length} Workers)` : (budget.queue_allowed ? `PERMITTED (Max ${budget.max_queue_workers || 1})` : 'DISABLED'),
-                statusType: activeSvcs.some(s => s.runtime_active) ? 'active' : (budget.queue_allowed ? 'ready' : 'warning'),
+                status: runningQueueServices ? `ACTIVE (${runningQueueServices} queue ${runningQueueServices === 1 ? 'service' : 'services'})` : (budget.queue_allowed ? `PERMITTED (Max ${budget.max_queue_workers || 1})` : 'DISABLED'),
+                statusType: runningQueueServices ? 'active' : (budget.queue_allowed ? 'ready' : 'warning'),
                 metrics: [
                     ['Max Workers', String(budget.max_queue_workers || 1)],
                     ['RAM Cap', `${budget.max_worker_memory_mb || 256} MiB`]
@@ -187,11 +190,11 @@ Object.assign(UniselvResMan, {
                 accent: '#10b981',
                 iconSvg: '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>',
                 iconBg: 'linear-gradient(135deg, #10b981, #059669)',
-                status: (oswData.policy?.allowed !== false) ? `ACTIVE (Port ${ports.octane_port || 22242})` : 'DISABLED',
-                statusType: (oswData.policy?.allowed !== false) ? 'active' : 'warning',
+                status: (oswData.policy?.allowed !== false) ? `PERMITTED (Port ${ports.octane_port || '-'})` : 'DISABLED',
+                statusType: (oswData.policy?.allowed !== false) ? 'ready' : 'warning',
                 metrics: [
-                    ['Octane Port', String(ports.octane_port || 22242)],
-                    ['PHP Runtimes', '7.4, 8.1, 8.2, 8.4']
+                    ['Octane Port', String(ports.octane_port || '-')],
+                    ['PHP Runtimes', (oswData.php_versions || []).filter(version => version.has_openswoole).map(version => version.version).join(', ') || 'None detected']
                 ],
                 desc: 'Maintains Laravel in memory for instant request execution, up to 10,000 req/sec and 10x faster response time.'
             },
@@ -288,7 +291,7 @@ Object.assign(UniselvResMan, {
                 const errMsg = err || d?.error || 'Diagnostic test failed';
                 UniselvNotify.error(`${serviceKey.toUpperCase()}: ${errMsg}`);
                 if (resEl) {
-                    resEl.innerHTML = `<div style="color:#dc2626;font-weight:600;">✕ Test Failed: ${errMsg}</div>`;
+                    resEl.replaceChildren(this._mkEl('div', { style: 'color:#dc2626;font-weight:600;' }, `✕ Test Failed: ${errMsg}`));
                 }
                 return;
             }
@@ -296,15 +299,6 @@ Object.assign(UniselvResMan, {
             const steps = result.steps || [];
             const allPassed = result.success !== false && (steps.length ? steps.every(s => s.passed) : true);
             const lat = result.latency_ms !== undefined ? ` · Latency: ${result.latency_ms}ms` : '';
-
-            const pill = document.getElementById(`uniselv-pill-${serviceKey}`);
-            if (pill) {
-                pill.className = `uniselv-status-pill ${allPassed ? 'status-pill-active' : 'status-pill-warning'}`;
-                pill.replaceChildren(
-                    this._mkEl('span', { class: 'uniselv-status-dot' }),
-                    document.createTextNode(allPassed ? 'VERIFIED ACTIVE ✓' : 'TEST ATTENTION ⚠️')
-                );
-            }
 
             if (resEl) {
                 resEl.style.display = 'block';
@@ -355,31 +349,23 @@ Object.assign(UniselvResMan, {
             }
             const results = d.results || {};
             let passedCount = 0;
-            let totalCount = 0;
+            let skippedCount = 0;
             for (const [srvKey, r] of Object.entries(results)) {
-                totalCount++;
                 const skipped = Boolean(r.skipped);
-                const ok = r.success !== false;
-                if (ok) passedCount++;
+                const steps = r.steps || [];
+                const ok = r.success !== false && steps.every(s => s.passed);
+                if (skipped) skippedCount++;
+                else if (ok) passedCount++;
                 const resEl = document.getElementById(`uniselv-test-res-${srvKey}`);
-                const pill = document.getElementById(`uniselv-pill-${srvKey}`);
-                if (pill) {
-                    pill.className = `uniselv-status-pill ${skipped ? 'status-pill-ready' : (ok ? 'status-pill-active' : 'status-pill-warning')}`;
-                    pill.replaceChildren(
-                        this._mkEl('span', { class: 'uniselv-status-dot' }),
-                        document.createTextNode(skipped ? 'SKIPPED (OPTIONAL)' : (ok ? 'VERIFIED ACTIVE ✓' : 'TEST ATTENTION ⚠️'))
-                    );
-                }
                 if (resEl) {
                     resEl.style.display = 'block';
                     const wrap = this._mkEl('div');
                     const lat = r.latency_ms !== undefined ? ` (${r.latency_ms}ms)` : '';
                     wrap.append(
                         this._mkEl('div', { style: `font-weight:700;color:${skipped ? '#64748b' : (ok ? '#16a34a' : '#b45309')};` },
-                            skipped ? '⏭ Skipped (Not permitted or not installed)' : (ok ? `✓ Verified Active${lat}` : '⚠️ Attention Needed')
+                            skipped ? '⏭ Skipped (Not permitted or not installed)' : (ok ? `✓ Diagnostic Checks Passed${lat}` : '⚠️ Attention Needed')
                         )
                     );
-                    const steps = r.steps || [];
                     if (steps.length) {
                         const ul = this._mkEl('ul', { class: 'uniselv-step-list' });
                         steps.forEach(s => {
@@ -395,7 +381,10 @@ Object.assign(UniselvResMan, {
                     resEl.replaceChildren(wrap);
                 }
             }
-            UniselvNotify.success(`Stack Suite Complete: ${passedCount} of ${totalCount} services verified in ${d.total_duration_sec || 0}s!`);
+            const attention = Object.keys(results).length - passedCount - skippedCount;
+            const message = `Stack diagnostics: ${passedCount} passed, ${attention} need attention, ${skippedCount} skipped (${d.total_duration_sec || 0}s).`;
+            if (attention) UniselvNotify.warning(message);
+            else UniselvNotify.success(message);
         }, { timeoutMs: 40000 });
     },
 
@@ -556,6 +545,7 @@ Object.assign(UniselvResMan, {
             // Also update dashboard mount if present
             const dashMount = document.getElementById('uniselv-enduser-dashboard-suite');
             if (dashMount) this.renderModernStackSuite(dashMount, d);
+            if (this.mountLaravelSiteProfiles) this.mountLaravelSiteProfiles(host);
 
             // 1. Granted Feature Permissions & Scoped Supervisor Access (Zero manual forms / zero .env edits)
             const lrvBox = mk('div', { style: 'background: var(--uniselv-bg-subtle);border: 1px solid var(--uniselv-border);border-radius:10px;padding:14px;margin-bottom:16px;' });
@@ -675,7 +665,7 @@ Object.assign(UniselvResMan, {
                     [
                         s.source === 'project_dropin' ? `SUPERVISOR (${s.service_slug})` : `${s.service_type.toUpperCase()} (${s.service_slug})`,
                         s.app_path,
-                        s.service_type === 'reverb' ? `Port ${s.port || '-'}` : `${s.workers}w (${s.queues})`,
+                        ['reverb', 'voice_relay'].includes(s.service_type) ? `Port ${s.port || '-'}` : `${s.workers}w (${s.queues})`,
                         mk('span', { class: `uniselv-badge ${s.orphaned ? 'badge-critical' : (s.runtime_active ? 'badge-normal' : (s.active_state === 'failed' ? 'badge-critical' : 'badge-warning'))}` }, s.orphaned ? '⚠️ Orphaned (Missing Project)' : (s.active_state || 'inactive')),
                         acts
                     ].forEach(v => {

@@ -1,4 +1,4 @@
-Current runtime release: **1.8.1**. Managed OpenSwoole Voice Relay Worker (1-click no-terminal `claude:voice-relay-serve` supervision & `voice_relay_port` allocation), WebSocket Relay `/api/ws` one-click preset chips, upgrade-safe `platform_laravel_allowed_types` migration, and updated End-User Voice Relay guide. See [changelog](CHANGELOG.md).
+Current runtime release: **1.9.1**. Laravel Site Profiles, health checks, drift reporting, alerts and isolated database restore drills for Webuzo. See [changelog](CHANGELOG.md).
 
 > Previous release **1.8.0**, 2026-12-12. Multi-OpenSSL Manager (per-account and per-PHP-version selection in Admin & Enduser panels), dynamic `openssl_php_versions` scoping (default `php85`), side-by-side Modern `libcurl 8.x` builder (`core/build-curl.sh`) linked against OpenSSL 3.5+, one-click dynamic TLS Client Tools (`curl-impersonate`) installer/uninstaller, and complete OpenSSL/FPM cleanup on plugin deactivation/uninstall. See [changelog](CHANGELOG.md).
 
@@ -28,6 +28,19 @@ A resource management and telemetry extension for Webuzo Hosting Panel on Ubuntu
 UNISELV Resource Manager bridges native Webuzo Resource Limits (`/var/webuzo/cgroups/` and `/bin/webuzo --api act=resource_limits`) with kernel-level cgroups v2 telemetry, hardware-scaled aggregate safety headroom (Golden Shield integration), diagnostic snapshots, and administrative governance.
 
 ---
+
+## Laravel Site Profiles
+
+From **Enduser → App Services & Tools → Laravel Site Profiles**, select an owned domain, Laravel application and PHP CLI branch, then save the profile. In Admin, open **Full view → Apps & Tools → Laravel & Background Workers**, then select the hosting account in the fleet filter.
+
+- **Services.** Choose Queue, Scheduler, Horizon, Reverb or Voice Relay. For queues, select a Laravel connection name and queue name separately, for example connection and queue both named **live-replies**. Leave the connection empty to use the application default. Preview the resolved command, assigned port and worker limits before applying. Existing enabled services that overlap with the selected project role, queue or account port must be addressed before a replacement can be started.
+- **Health.** A check reads the configured queue depth and, for database queues, the age of the oldest ready job. Set a heartbeat threshold and opt in to background checks and the alert categories you need. The UI reports missing measurements separately from a zero. An existing public WebSocket relay can be checked. A 401 or 403 response shows that authentication is required. A passing upgrade requires validated TLS and a matching WebSocket accept header.
+- **Heartbeats.** Profile settings allow separate Laravel cache stores and keys for scheduler and worker probes. Blank values use the Laravel default cache store and keys **resman.scheduler.heartbeat** and **resman.queue.{connection}.{queue}.heartbeat**. Publish Unix timestamps from a recurring scheduled task and Laravel's Queue looping event. For UniAI, select **uniai.live_replies_worker_heartbeat** in its default cache store and **uniai.scheduler.heartbeat** in the **database** store. Use a heartbeat interval shorter than the profile threshold.
+- **Drift.** Accept the current baseline after verifying the site. The panel shows which PHP CLI, PHP-FPM, Apache or managed-unit fingerprint changed. To regenerate a managed unit, select its role and use Preview and Apply again. Use the Webuzo PHP or WebSocket tools to address external runtime or proxy changes, then accept the new baseline.
+- **Restore.** Set a backup folder relative to the application, an engine, and the required tables. SQLite uses the newest standalone **.sqlite** or **.sqlite.gz** backup and runs `PRAGMA quick_check`. MySQL/MariaDB mode accepts **.sql** or **.sql.gz** dumps that MariaDB can import. It starts a private, temporary MariaDB instance with networking disabled and runs `CHECK TABLE` for required tables. A dump with a `USE` statement must match the configured temporary database name. SQL mode requires locally installed MariaDB server, client, and initialization tools. Upload a single-database logical backup compatible with the installed MariaDB version. Both modes accept up to 256 MiB of unpacked backup, clean up the temporary copy, and preserve the latest successful result.
+- **Alerts.** Background checks are opt-in and rotate through monitored profiles at their configured cadence. A condition must appear in two observations before it creates a notification. Repeat alerts respect the profile cooldown. Recovery creates a separate notification. Maintenance mode pauses scheduled profile checks.
+- **Isolation.** The agent validates the Webuzo account and domain. Application probes and restore drills run under the hosting account identity inside its cgroup with time, memory and output bounds. Site Profiles do not copy application credentials, queue payloads or database records into the panel.
+
 
 ## Architecture Overview
 
@@ -154,7 +167,7 @@ uniselv-resource-manager/
 │   ├── extra_features.py           # WebSocket Relay, TLS client tools, PHP 8.5 readiness
 │   └── uniselv-resman-agent.service# Systemd service definition (`MemoryHigh=192M`, `MemoryMax=256M`)
 ├── plugin/
-│   ├── info.json                   # Webuzo plugin metadata (`1.8.1`)
+│   ├── info.json                   # Webuzo plugin metadata (`1.9.1`)
 │   ├── index.php                   # Plugin bootstrapper & location installer
 │   ├── uniselv-resman.php          # Main hook registrations & view controllers
 │   ├── api_client.php              # PHP UNIX domain socket client
@@ -174,7 +187,7 @@ uniselv-resource-manager/
 │   │   └── i18n-bn.js              # Bangla translation layer
 │   └── images/
 │       └── logo.png                # Plugin brand asset
-├── uniselv-resman-1.8.1.zip        # Release archive for v1.8.1
+├── uniselv-resman-1.9.1.zip        # Release archive for v1.9.1
 ├── uniselv-resman.zip              # Packaged deployable archive
 ├── uniselv-resman.zip.sha256       # Cryptographic checksum
 ├── ARCHITECTURE.md                 # In-depth architectural design

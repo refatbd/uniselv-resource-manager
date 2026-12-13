@@ -639,6 +639,7 @@ Object.assign(UniselvResMan, {
             selfTestBtn.onclick = () => this.runPlatformLaravelSelfTest(accounts[0] || '');
             fleetBar.append(acctSel, selfTestBtn, mk('span', { style: 'font-size:0.79rem;color: var(--uniselv-text-muted);' }, 'Auto-discovered project Supervisor workers & active tenant services (no manual setup or .env editing).'));
             lrvBox.append(fleetBar);
+            if (curUser && this.mountLaravelSiteProfiles) this.mountLaravelSiteProfiles(lrvBox, curUser);
 
             if (lrv.budget) {
                 const b = lrv.budget;
@@ -677,7 +678,7 @@ Object.assign(UniselvResMan, {
                         `${s.service_type.toUpperCase()} (${s.service_slug})`,
                         s.app_path,
                         s.php_branch,
-                        s.service_type === 'reverb' ? `Port ${s.port || '-'}` : `${s.workers}w (${s.queues})`,
+                        ['reverb', 'voice_relay'].includes(s.service_type) ? `Port ${s.port || '-'}` : `${s.workers}w (${s.queues})`,
                         mk('span', { class: `uniselv-badge ${s.orphaned ? 'badge-critical' : (s.runtime_active ? 'badge-normal' : (s.active_state === 'failed' ? 'badge-critical' : 'badge-warning'))}` }, s.orphaned ? `⚠️ Orphaned (Missing Project)` : `${s.active_state || 'inactive'} · ${s.slice || '-'}`),
                         actTd
                     ];

@@ -22,6 +22,7 @@ from concurrent.futures import Future, TimeoutError as FutureTimeout
 import runtime_governance as governance
 import openswoole_manager
 import platform_manager
+import app_profiles
 import feature_prefs
 import extra_features
 import tuning
@@ -641,7 +642,8 @@ class IpcRequestHandler:
                     'control_laravel_service', 'sync_laravel_workers', 'enduser_redis_action', 'scan_app_logs', 'truncate_app_log',
                     'manage_laravel_scheduler_cron', 'manage_reverb_vhost_proxy', 'kill_stuck_cli_processes',
                     'enduser_chrome_test', 'enduser_chrome_kill', 'enduser_warp_test', 'enduser_service_test',
-                    'get_enduser_features', 'save_enduser_feature', 'enduser_wsrelay', 'enduser_tlsclient', 'enduser_openssl_mgr'}
+                    'get_enduser_features', 'save_enduser_feature', 'enduser_wsrelay', 'enduser_tlsclient', 'enduser_openssl_mgr',
+                    'laravel_site_profile'}
                 reseller_admin = {'get_admin_accounts', 'get_admin_account_detail', 'set_temporary_override', 'cancel_temporary_override', 'get_audit_log', 'get_admin_audit_limits', 'audit_limits'}
                 if action not in reseller_common | reseller_admin:
                     return {'error': 'Forbidden: Server-wide action requires root', 'status_code': 403}
@@ -691,6 +693,12 @@ class IpcRequestHandler:
                 return self.action_enduser_openswoole(target_user)
             elif action == 'get_enduser_platform_services':
                 return self.action_get_enduser_platform_services(target_user)
+            elif action == 'laravel_site_profile':
+                if target_user not in self.collector.get_webuzo_users():
+                    return {'success': False, 'error': 'Select a hosting account'}
+                if self.maintenance_mode and params.get('operation') not in ('list', 'preview'):
+                    return {'success': False, 'error': 'Site actions are paused during maintenance'}
+                return app_profiles.handle(self.collector, self.db_path, target_user, params)
             elif action == 'save_laravel_service':
                 return self.action_save_laravel_service(user, target_user, params, is_root_admin=(is_admin and not restricted_reseller))
             elif action == 'control_laravel_service':

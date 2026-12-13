@@ -25,7 +25,7 @@ function buildReleaseZip(string $root, string $target, string $prefix): array {
         $name = ($prefix !== '' ? trim($prefix,'/').'/' : '').$rel;
         if ($file->isDir()) { $putDirectory($name); continue; }
         $bytes = file_get_contents($file->getPathname());
-        if (preg_match('~\.(py|php|sh|conf|json|md|txt|css|js|svg|html|xml|ya?ml)$~i', $rel)) $bytes = str_replace("\r\n", "\n", $bytes);
+        if (preg_match('~\.(py|php|sh|conf|service|timer|socket|json|md|txt|css|js|svg|html|xml|ya?ml)$~i', $rel)) $bytes = str_replace("\r\n", "\n", $bytes);
         if (!$zip->addFromString($name, $bytes) || !$zip->setExternalAttributesName($name, ZipArchive::OPSYS_UNIX, 0100644 << 16)) throw new RuntimeException('File write/mode failed: '.$rel);
         $expected[$name] = hash('sha256', $bytes);
     }

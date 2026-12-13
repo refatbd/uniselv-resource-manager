@@ -207,6 +207,19 @@ CREATE TABLE IF NOT EXISTS managed_app_services (
 
 CREATE INDEX IF NOT EXISTS idx_managed_services_user ON managed_app_services(username);
 
+CREATE TABLE IF NOT EXISTS laravel_site_profiles (
+    username TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    baseline_json TEXT NOT NULL DEFAULT '{}',
+    report_json TEXT NOT NULL DEFAULT '{}',
+    restore_json TEXT NOT NULL DEFAULT '{}',
+    alert_json TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL,
+    sampled_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(username, domain)
+);
+
 CREATE TABLE IF NOT EXISTS account_port_allocations (
     username TEXT PRIMARY KEY,
     uid INTEGER NOT NULL,
@@ -277,6 +290,11 @@ def init_db(db_path: str):
                 cur.execute(f"ALTER TABLE samples ADD COLUMN {col_name} {col_def}")
 
         system_columns = {row[1] for row in cur.execute("PRAGMA table_info(system_metrics)")}
+        service_columns = {row[1] for row in cur.execute("PRAGMA table_info(managed_app_services)")}
+        if 'profile_managed' not in service_columns:
+            cur.execute("ALTER TABLE managed_app_services ADD COLUMN profile_managed INTEGER NOT NULL DEFAULT 0")
+        if 'queue_connection' not in service_columns:
+            cur.execute("ALTER TABLE managed_app_services ADD COLUMN queue_connection TEXT NOT NULL DEFAULT ''")
         if 'sample_count' not in system_columns:
             cur.execute("ALTER TABLE system_metrics ADD COLUMN sample_count INTEGER NOT NULL DEFAULT 1")
         cur.execute("UPDATE scheduled_reports SET status = 'generated', dispatched_to = NULL WHERE status = 'dispatched'")
