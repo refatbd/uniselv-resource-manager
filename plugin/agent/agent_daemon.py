@@ -157,6 +157,20 @@ class AgentDaemon:
             print(f"[Agent WARP Self-Heal Init Error] {e}", file=sys.stderr)
 
         try:
+            qmt = platform_manager.reconcile_queue_worker_max_time(db_path=self.db_path)
+            if qmt.get('updated') or qmt.get('baselines'):
+                print(f"[Agent Queue Max-Time Init] {json.dumps(qmt)}", file=sys.stderr)
+        except Exception as e:
+            print(f"[Agent Queue Max-Time Init Error] {e}", file=sys.stderr)
+
+        try:
+            clock = platform_manager.reconcile_scheduler_clock(db_path=self.db_path)
+            if any(clock.get(k) for k in ('switched', 'waiting', 'skipped', 'failed')):
+                print(f"[Agent Scheduler Clock Init] {json.dumps(clock)}", file=sys.stderr)
+        except Exception as e:
+            print(f"[Agent Scheduler Clock Init Error] {e}", file=sys.stderr)
+
+        try:
             if getattr(self.collector, 'circuit_breaker_active', False):
                 print(f"[Agent Startup] Circuit breaker active with {len(self.collector.circuit_breaker_throttled_users)} throttled users. Checking load...", file=sys.stderr)
                 load1, _, _ = os.getloadavg()
@@ -271,6 +285,18 @@ class AgentDaemon:
                             print(f"[Agent WARP Self-Heal] {json.dumps(warp_heal)}", file=sys.stderr)
                     except Exception as e:
                         print(f"[Agent WARP Check Error] {e}", file=sys.stderr)
+                    try:
+                        qmt = platform_manager.reconcile_queue_worker_max_time(db_path=self.db_path)
+                        if qmt.get('updated') or qmt.get('baselines'):
+                            print(f"[Agent Queue Max-Time] {json.dumps(qmt)}", file=sys.stderr)
+                    except Exception as e:
+                        print(f"[Agent Queue Max-Time Error] {e}", file=sys.stderr)
+                    try:
+                        clock = platform_manager.reconcile_scheduler_clock(db_path=self.db_path)
+                        if any(clock.get(k) for k in ('switched', 'failed')):
+                            print(f"[Agent Scheduler Clock] {json.dumps(clock)}", file=sys.stderr)
+                    except Exception as e:
+                        print(f"[Agent Scheduler Clock Error] {e}", file=sys.stderr)
                     try:
                         import extra_features
                         relay = extra_features.reconcile_ws_relays(self.collector, self.db_path, 'system')

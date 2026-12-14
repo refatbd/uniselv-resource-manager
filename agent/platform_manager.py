@@ -1937,7 +1937,7 @@ def sync_user_supervisor_scope(
         programs_by_slug[svc['service_slug']] = {
             'slug': svc['service_slug'],
             'app_path': svc['app_path'],
-            'command': f"{svc['runtime_bin']} {svc['app_path']}/artisan queue:work --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={svc['max_memory_mb']}",
+            'command': f"{svc['runtime_bin']} {svc['app_path']}/artisan queue:work --queue={safe_q} --sleep=3 --tries=3 --max-time={queue_worker_max_time()} --memory={svc['max_memory_mb']}",
             'numprocs': max(1, min(budget['max_queue_workers'], int(svc['workers'] or 1))),
             'stdout_logfile': str(log_path),
             'stopwaitsecs': 3600,
@@ -2253,6 +2253,214 @@ def _apply_laravel_systemd_unit(unit_name: str, unit_body: str, enabled: bool, v
         raise
 
 
+QUEUE_MAX_TIME_FALLBACK = 3600
+_QUEUE_MAX_TIME_RE = re.compile(r'(artisan queue:work\b[^;&"\n]*?--max-time=)(\d+)')
+
+
+def queue_worker_max_time(conf_path: Optional[str] = None) -> int:
+    """Seconds a managed queue:work process runs before it restarts itself.
+
+    csf/lfd emails root about every user process that runs longer than PT_USERTIME (1800 s
+    by default; PT_LIMIT is a different check, the age before a process is inspected for
+    suspicious executables). With a fixed one-hour --max-time every worker cycle sent one
+    "Excessive resource usage" alert, so workers now restart well before PT_USERTIME. Laravel
+    checks --max-time only between jobs, so a third of the limit (at least 10 minutes) is left
+    for a job that is still running. Without csf, or with PT_USERTIME off, the hour stays.
+    """
+    try:
+        text = pathlib.Path(conf_path or CSF_CONF_PATH).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return QUEUE_MAX_TIME_FALLBACK
+    match = re.search(r'^[ \t]*PT_USERTIME[ \t]*=[ \t]*"?[ \t]*(\d+)', text, re.M)
+    limit = int(match.group(1)) if match else 0
+    if limit <= 0:
+        return QUEUE_MAX_TIME_FALLBACK
+    return max(300, min(QUEUE_MAX_TIME_FALLBACK, limit - max(600, limit // 3)))
+
+
+def reconcile_queue_worker_max_time(conf_path: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Bring existing managed queue-worker units to the current --max-time.
+
+    Only the unit file changes (plus a daemon-reload). The running worker is not restarted:
+    it finishes its current cycle and exits on its own, and systemd then starts the updated
+    command, so no job is cut off.
+    """
+    desired = queue_worker_max_time(conf_path)
+    result: Dict[str, Any] = {'max_time': desired, 'updated': [], 'baselines': 0}
+    if not _is_posix_host() or not SYSTEMD_DIR.is_dir():
+        return result
+    for unit_path in sorted(SYSTEMD_DIR.glob('uniselv-lrv-*.service')):
+        try:
+            body = unit_path.read_text(encoding='utf-8')
+        except OSError:
+            continue
+        new_body = _QUEUE_MAX_TIME_RE.sub(lambda m: f'{m.group(1)}{desired}', body)
+        if new_body != body:
+            _atomic_write_text(unit_path, new_body, mode=0o644)
+            result['updated'].append(unit_path.name)
+        if _QUEUE_MAX_TIME_RE.search(new_body):
+            # The one-hour body is what resman wrote before this setting existed.
+            hour_body = _QUEUE_MAX_TIME_RE.sub(lambda m: f'{m.group(1)}{QUEUE_MAX_TIME_FALLBACK}', new_body)
+            result['baselines'] += _carry_profile_baselines(db_path, unit_path.name, [body, hour_body], new_body)
+    if result['updated']:
+        subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, text=True, timeout=25, check=False)
+    return result
+
+
+def _scheduler_clock_command(php_bin: str, uid: int, gid: int) -> str:
+    """ExecStart of a managed scheduler: `artisan schedule:run` at the top of every minute.
+
+    `schedule:work` lives for days, so csf/lfd sent a PT_USERTIME alert about it every hour. Here
+    the only long-running process is a root shell loop. Each minute it starts `schedule:run` as
+    the account (setpriv drops to its uid, gid and groups with a clean environment), and that run
+    ends when its due tasks are done, like a crontab line. Runs may overlap, as under cron and
+    schedule:work, so one slow task never delays the next minute. The text is unit-file syntax:
+    systemd turns $$ into $ and %% into %.
+    """
+    loop = (
+        "while :; do printf -v s '%%(%%S)T' -1; sleep $$((60 - 10#$$s)); "
+        f"{SETPRIV_BIN} --reuid={int(uid)} --regid={int(gid)} --init-groups --reset-env -- "
+        f"{php_bin} artisan schedule:run & done"
+    )
+    return f'/bin/bash -c "{loop}"'
+
+
+def _unit_fingerprint(body: str) -> str:
+    """Same digest app_profiles.checked_file() records for a unit file in a profile baseline."""
+    return hashlib.sha256(body.encode('utf-8')).hexdigest()[:24]
+
+
+def _carry_profile_baselines(db_path: Optional[str], unit_name: str, old_bodies: List[Optional[str]], new_body: str) -> int:
+    """resman rewrote one of its own unit files: keep accepted site-profile baselines in step.
+
+    A baseline that recorded an earlier resman-written body of this unit now records the new one,
+    so the rewrite is not reported as configuration drift. A baseline that recorded anything else
+    still reports drift.
+    """
+    if not db_path:
+        return 0
+    new_fp = _unit_fingerprint(new_body)
+    old_fps = {_unit_fingerprint(b) for b in old_bodies if b is not None} - {new_fp}
+    if not old_fps:
+        return 0
+    updated = 0
+    try:
+        with closing(sqlite3.connect(db_path, timeout=10)) as conn:
+            rows = conn.execute('SELECT username, domain, baseline_json FROM laravel_site_profiles WHERE instr(baseline_json, ?) > 0',
+                                (unit_name,)).fetchall()
+            for username, domain, raw in rows:
+                try:
+                    baseline = json.loads(raw or '{}')
+                except ValueError:
+                    continue
+                units = baseline.get('Managed unit definitions') if isinstance(baseline, dict) else None
+                if isinstance(units, dict) and units.get(unit_name) in old_fps:
+                    units[unit_name] = new_fp
+                    updated += conn.execute('UPDATE laravel_site_profiles SET baseline_json=?, sampled_at=0 WHERE username=? AND domain=? AND baseline_json=?',
+                                            (json.dumps(baseline), username, domain, raw)).rowcount
+            conn.commit()
+    except sqlite3.Error:
+        return updated
+    return updated
+
+
+_SCHEDULE_WORK_EXEC_RE = re.compile(r'^ExecStart=(/[^\s"\']+/bin/php[0-9.]*) artisan schedule:work$', re.M)
+
+
+def _scheduler_clock_body(body: str, unit_name: str) -> Optional[str]:
+    """The clock version of a scheduler unit resman wrote with `schedule:work`, else None.
+
+    The old body is rendered again from its own fields and must match byte for byte, so a unit
+    that was edited by hand or written by another tool is left alone.
+    """
+    exec_m = _SCHEDULE_WORK_EXEC_RE.search(body)
+    desc_m = re.search(r'^Description=UNISELV Managed Laravel scheduler \(([a-z_][a-z0-9_-]{0,31})/([a-z0-9_-]{1,64})\)$', body, re.M)
+    slice_m = re.search(r'^Slice=golden-(\d+)\.slice$', body, re.M)
+    if not (exec_m and desc_m and slice_m):
+        return None
+    username, slug, uid = desc_m.group(1), desc_m.group(2), int(slice_m.group(1))
+    fields = {k: (re.search(rf'^{k}=(.*)$', body, re.M) or [None, None])[1] for k in ('User', 'Group', 'WorkingDirectory', 'StandardOutput')}
+    if uid <= 0 or fields['User'] != username or unit_name != f'uniselv-lrv-{uid}-{slug}.service' or not fields['Group'] or not fields['WorkingDirectory']:
+        return None
+    out = fields['StandardOutput'] or ''
+    log_file = out[len('append:'):] if out.startswith('append:') else ''
+    if not log_file and out != 'journal':
+        return None
+    real_uid, gid, _ = _resolve_user_ids(username, uid)
+    if real_uid != uid or gid <= 0:
+        return None
+    php_bin = exec_m.group(1)
+    old = _render_laravel_systemd_unit(username, fields['Group'], uid, 'scheduler', slug, fields['WorkingDirectory'],
+                                       f'{php_bin} artisan schedule:work', log_file)
+    if old != body:
+        return None
+    return _render_laravel_systemd_unit(username, fields['Group'], uid, 'scheduler', slug, fields['WorkingDirectory'],
+                                        _scheduler_clock_command(php_bin, uid, gid), log_file, launcher=True)
+
+
+def _unit_runs_only_main_process(unit_name: str, main_pid: int) -> bool:
+    """True when the unit's control group holds nothing but its main process (no task running)."""
+    if main_pid <= 0:
+        return False
+    try:
+        r = subprocess.run(['systemctl', 'show', unit_name, '--property=ControlGroup', '--value'],
+                           capture_output=True, text=True, timeout=5)
+        group = (r.stdout or '').strip()
+        if r.returncode != 0 or not group.startswith('/'):
+            return False
+        procs = (pathlib.Path(ACCOUNT_SLICE_ROOT).parent / group.lstrip('/') / 'cgroup.procs').read_text().split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return procs == [str(main_pid)]
+
+
+def reconcile_scheduler_clock(db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Move managed schedulers from `schedule:work` to the per-minute clock.
+
+    A running scheduler is switched only while no scheduled task is running (its control group
+    holds just the schedule:work process), so no task is cut off; a busy one is tried again at
+    the next check. A stopped scheduler only gets the new unit file and stays stopped.
+    """
+    result: Dict[str, Any] = {'switched': [], 'waiting': [], 'skipped': [], 'failed': [], 'baselines': 0}
+    if not _is_posix_host() or not SYSTEMD_DIR.is_dir():
+        return result
+    for unit_path in sorted(SYSTEMD_DIR.glob('uniselv-lrv-*.service')):
+        try:
+            body = unit_path.read_text(encoding='utf-8')
+        except OSError:
+            continue
+        if 'artisan schedule:work' not in body:
+            continue
+        name = unit_path.name
+        new_body = _scheduler_clock_body(body, name)
+        if new_body is None:
+            result['skipped'].append(name)
+            continue
+        state = _query_systemd_unit(name)
+        running = state['active_state'] in ('active', 'activating', 'reloading')
+        if running and not _unit_runs_only_main_process(name, state['main_pid']):
+            result['waiting'].append(name)
+            continue
+        try:
+            _atomic_write_text(unit_path, new_body, mode=0o644)
+            subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, text=True, timeout=25, check=True)
+            if running:
+                subprocess.run(['systemctl', 'restart', name], capture_output=True, text=True, timeout=25, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            try:
+                _atomic_write_text(unit_path, body, mode=0o644)
+            except OSError:
+                pass
+            subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, text=True, timeout=25, check=False)
+            if running:
+                subprocess.run(['systemctl', 'restart', name], capture_output=True, text=True, timeout=25, check=False)
+            result['failed'].append({'unit': name, 'error': str(exc)[:200]})
+            continue
+        result['switched'].append(name)
+        result['baselines'] += _carry_profile_baselines(db_path, name, [body], new_body)
+    return result
+
+
 def _build_laravel_exec_command(service_type: str, php_bin: str, queues: str, workers: int, mem_mb: int, port: int, connection: str = '') -> str:
     if service_type == 'horizon':
         return f'{php_bin} artisan horizon'
@@ -2267,11 +2475,12 @@ def _build_laravel_exec_command(service_type: str, php_bin: str, queues: str, wo
     if connection and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', connection):
         raise ValueError('Invalid Laravel queue connection')
     worker_command = 'queue:work' + (f' {connection}' if connection else '')
+    max_time = queue_worker_max_time()
     if workers <= 1:
-        return f'{php_bin} artisan {worker_command} --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={mem_mb}'
+        return f'{php_bin} artisan {worker_command} --queue={safe_q} --sleep=3 --tries=3 --max-time={max_time} --memory={mem_mb}'
     loop_cmd = (
         f'for i in $(seq 1 {int(workers)}); do '
-        f'{php_bin} artisan {worker_command} --queue={safe_q} --sleep=3 --tries=3 --max-time=3600 --memory={mem_mb} & '
+        f'{php_bin} artisan {worker_command} --queue={safe_q} --sleep=3 --tries=3 --max-time={max_time} --memory={mem_mb} & '
         f'done; wait'
     )
     return f'/bin/bash -lc {json.dumps(loop_cmd)}'
@@ -2286,16 +2495,22 @@ def _render_laravel_systemd_unit(
     app_path: str,
     exec_start: str,
     log_file: str,
+    launcher: bool = False,
 ) -> str:
+    """systemd unit for a managed Laravel service.
+
+    A launcher unit (the scheduler clock) has no User=/Group=: its long-running loop stays root and
+    every command it starts drops to the account itself (see _scheduler_clock_command).
+    """
     slice_name = f'golden-{uid}.slice' if uid > 0 else 'golden.slice'
+    identity = '' if launcher else f'User={username}\nGroup={group_name}\n'
     return (
         f'[Unit]\n'
         f'Description=UNISELV Managed Laravel {service_type} ({username}/{slug})\n'
         f'After=network.target golden-shield.service\n\n'
         f'[Service]\n'
         f'Type=simple\n'
-        f'User={username}\n'
-        f'Group={group_name}\n'
+        f'{identity}'
         f'Slice={slice_name}\n'
         f'WorkingDirectory={app_path}\n'
         f'ExecStart={exec_start}\n'
@@ -2601,9 +2816,13 @@ def save_and_install_laravel_service(collector: Any, db_path: str, actor: str, p
         and budget.get('supervisor_active', False)
     )
 
-    exec_cmd = _build_laravel_exec_command(svc_type, php_bin, queues, workers, mem_mb, port, connection)
+    launcher = svc_type == 'scheduler' and uid > 0 and gid > 0
+    if launcher:
+        exec_cmd = _scheduler_clock_command(php_bin, uid, gid)
+    else:
+        exec_cmd = _build_laravel_exec_command(svc_type, php_bin, queues, workers, mem_mb, port, connection)
     unit_body = _render_laravel_systemd_unit(username, group_name, uid, svc_type, slug, str(safe_path), exec_cmd,
-                                            '' if (profile_apply or profile_preview) else str(log_file))
+                                            '' if (profile_apply or profile_preview) else str(log_file), launcher=launcher)
     if profile_preview:
         return {'success': True, 'unit_name': unit_name, 'command': exec_cmd, 'unit_body': unit_body,
                 'port': port, 'workers': workers, 'memory_mib': mem_mb, 'enabled': enable_now}
@@ -3454,7 +3673,7 @@ def scan_tenant_runtimes_and_binaries(collector: Any, db_path: str) -> Dict[str,
                     kind = 'node'
                 elif comm_l in PYTHON_RUNTIME_NAMES or any(py in cmd_l for py in ('uvicorn ', 'gunicorn ', 'celery ', 'daphne ', 'hypercorn ')):
                     kind = 'python'
-                elif 'artisan queue:' in cmd_l or 'artisan horizon' in cmd_l or 'artisan reverb:' in cmd_l or 'artisan schedule:work' in cmd_l:
+                elif 'artisan queue:' in cmd_l or 'artisan horizon' in cmd_l or 'artisan reverb:' in cmd_l or 'artisan schedule:' in cmd_l:
                     kind = 'laravel_bg'
 
                 if not kind:
@@ -6488,11 +6707,11 @@ def get_enduser_implementation_data(collector: Any, db_path: str, username: str)
             'sample_filename': f'{home_path}/.uniselv-supervisor/conf.d/worker.conf',
             'fields': [
                 {'key': 'program_name', 'label': 'Program Name', 'value': f'{username}-worker', 'help': 'Unique identifier for the worker'},
-                {'key': 'command', 'label': 'Execution Command', 'value': f'{php_bin} {home_path}/public_html/artisan queue:work --sleep=3 --tries=3 --max-time=3600', 'help': 'Full path to PHP and artisan command'},
+                {'key': 'command', 'label': 'Execution Command', 'value': f'{php_bin} {home_path}/public_html/artisan queue:work --sleep=3 --tries=3 --max-time={queue_worker_max_time()}', 'help': 'Full path to PHP and artisan command'},
                 {'key': 'numprocs', 'label': 'Number of Processes', 'value': str(min(2, max_workers)), 'help': f'Number of worker instances (Plan limit: {max_workers})'},
                 {'key': 'stdout_logfile', 'label': 'Log File', 'value': f'{home_path}/.uniselv-logs/worker.log', 'help': 'Path where output is written'}
             ],
-            'conf_snippet': f"[program:{username}-worker]\nprocess_name=%(program_name)s_%(process_num)02d\ncommand={php_bin} {home_path}/public_html/artisan queue:work --sleep=3 --tries=3 --max-time=3600\nautostart=true\nautorestart=true\nstopasgroup=true\nkillasgroup=true\nnumprocs={min(2, max_workers)}\nredirect_stderr=true\nstdout_logfile={home_path}/.uniselv-logs/worker.log\nstdout_logfile_maxbytes=10MB\nstdout_logfile_backups=2"
+            'conf_snippet': f"[program:{username}-worker]\nprocess_name=%(program_name)s_%(process_num)02d\ncommand={php_bin} {home_path}/public_html/artisan queue:work --sleep=3 --tries=3 --max-time={queue_worker_max_time()}\nautostart=true\nautorestart=true\nstopasgroup=true\nkillasgroup=true\nnumprocs={min(2, max_workers)}\nredirect_stderr=true\nstdout_logfile={home_path}/.uniselv-logs/worker.log\nstdout_logfile_maxbytes=10MB\nstdout_logfile_backups=2"
         },
         'queue': {
             'title': 'Laravel Queue Workers',
@@ -6506,7 +6725,7 @@ def get_enduser_implementation_data(collector: Any, db_path: str, username: str)
                 {'key': 'MEMORY_CAP', 'label': 'Memory Limit Per Worker', 'value': f'{max_mem}M', 'help': f'Restart worker if it exceeds {max_mem} MiB RAM'}
             ],
             'env_snippet': "QUEUE_CONNECTION=redis",
-            'artisan_cmd': f"{php_bin} {home_path}/public_html/artisan queue:work --sleep=3 --tries=3 --timeout=90 --max-time=3600 --memory={max_mem}"
+            'artisan_cmd': f"{php_bin} {home_path}/public_html/artisan queue:work --sleep=3 --tries=3 --timeout=90 --max-time={queue_worker_max_time()} --memory={max_mem}"
         },
         'horizon': {
             'title': 'Laravel Horizon Dashboard',

@@ -15,7 +15,7 @@ try {
     $out = ['ok' => true, 'workable' => $workable, 'connection' => $connection, 'driver' => $driver, 'php' => PHP_VERSION];
     if (($argv[3] ?? '') === 'check') {
         $out['commands'] = array_values(array_intersect(
-            ['queue:work', 'schedule:work', 'horizon', 'reverb:start', 'claude:voice-relay-serve'],
+            ['queue:work', 'schedule:run', 'schedule:work', 'horizon', 'reverb:start', 'claude:voice-relay-serve'],
             array_keys($kernel->all())
         ));
     }

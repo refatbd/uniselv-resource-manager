@@ -23,7 +23,7 @@ import platform_manager as pm
 LOCK = threading.RLock()
 PROBE_SLOTS = threading.BoundedSemaphore(2)
 SERVICE_TYPES = {'queue', 'scheduler', 'horizon', 'reverb', 'voice_relay'}
-COMMANDS = {'queue': 'queue:work', 'scheduler': 'schedule:work', 'horizon': 'horizon',
+COMMANDS = {'queue': 'queue:work', 'scheduler': 'schedule:run', 'horizon': 'horizon',
             'reverb': 'reverb:start', 'voice_relay': 'claude:voice-relay-serve'}
 ALERTS = {'queue', 'scheduler', 'relay', 'drift'}
 MAX_PROFILES = 8

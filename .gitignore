@@ -28,6 +28,8 @@ test_*
 !/test_php_syntax.py
 !/test_warp_governance.py
 !/test_agent_probe_cache.py
+!/test_queue_max_time.py
+!/test_scheduler_clock.py
 load_stress.php
 cgroup_*.php
 run_*.py
